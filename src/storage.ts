@@ -1,24 +1,54 @@
 import { readSnapshot } from "./migrations.ts";
-import type { State } from "./model.ts";
+import type { Entry, State } from "./model.ts";
 
 const DATABASE = "shop-sim";
+// Version 2 keeps the ledger in its own store so a save only writes new bookings.
+const DATABASE_VERSION = 2;
 const STORE = "snapshots";
+const LEDGER = "ledger";
 const SLOT = "current";
 const REVISION = "revision";
 
 export class SaveConflict extends Error {}
 
+function request<T>(target: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    target.onsuccess = () => resolve(target.result);
+    target.onerror = () => reject(target.error);
+  });
+}
+
+/**
+ * The game state is stored as a snapshot without its ledger plus the ledger entries keyed by
+ * their position. Snapshot, ledger and revision are written in one transaction.
+ */
 export class SavedGame {
   private database?: Promise<IDBDatabase>;
   private revision = 0;
+  /** The ledger array written last and how many of its entries the database holds. */
+  private savedLedger?: Entry[];
+  private savedLength = 0;
 
   private open(): Promise<IDBDatabase> {
     this.database ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(DATABASE, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-      request.onblocked = () =>
+      const opening = indexedDB.open(DATABASE, DATABASE_VERSION);
+      opening.onupgradeneeded = () => {
+        const database = opening.result;
+        if (!database.objectStoreNames.contains(STORE))
+          database.createObjectStore(STORE);
+        if (!database.objectStoreNames.contains(LEDGER))
+          database.createObjectStore(LEDGER);
+      };
+      opening.onsuccess = () => {
+        const database = opening.result;
+        database.onversionchange = () => {
+          database.close();
+          this.database = undefined;
+        };
+        resolve(database);
+      };
+      opening.onerror = () => reject(opening.error);
+      opening.onblocked = () =>
         reject(new Error("Der Spielstand ist in einem anderen Tab geöffnet."));
     }).catch((error: unknown) => {
       this.database = undefined;
@@ -29,40 +59,67 @@ export class SavedGame {
 
   async load(): Promise<State | undefined> {
     const database = await this.open();
-    const snapshot = await new Promise<unknown>((resolve, reject) => {
-      const transaction = database.transaction(STORE);
-      const store = transaction.objectStore(STORE);
-      const snapshotRequest = store.get(SLOT);
-      const revisionRequest = store.get(REVISION);
-      transaction.oncomplete = () => {
-        this.revision = revisionRequest.result ?? 0;
-        resolve(snapshotRequest.result);
-      };
-      transaction.onabort = () => reject(transaction.error);
-    });
-    return snapshot === undefined ? undefined : readSnapshot(snapshot);
+    const transaction = database.transaction([STORE, LEDGER]);
+    const store = transaction.objectStore(STORE);
+    const [snapshot, revision, entries] = await Promise.all([
+      request<unknown>(store.get(SLOT)),
+      request<unknown>(store.get(REVISION)),
+      request<unknown[]>(transaction.objectStore(LEDGER).getAll()),
+    ]);
+    this.revision = typeof revision === "number" ? revision : 0;
+    if (snapshot === undefined) return undefined;
+    if (
+      typeof snapshot === "object" &&
+      snapshot !== null &&
+      "ledger" in snapshot
+    ) {
+      // Saves from database version 1 still contain their ledger; the next save moves it.
+      const state = readSnapshot(snapshot);
+      this.savedLedger = undefined;
+      this.savedLength = 0;
+      return state;
+    }
+    const { ledgerLength, ...rest } = snapshot as { ledgerLength?: unknown };
+    const length =
+      typeof ledgerLength === "number" ? ledgerLength : entries.length;
+    const state = readSnapshot({ ...rest, ledger: entries.slice(0, length) });
+    this.savedLedger = state.ledger;
+    this.savedLength = state.ledger.length;
+    return state;
   }
 
   async save(state: State): Promise<void> {
-    const snapshot = structuredClone(state);
+    const { ledger, ...rest } = state;
+    const length = ledger.length;
+    const rewrite = ledger !== this.savedLedger || length < this.savedLength;
+    // The last saved entry may be the running wage entry, which can still have grown.
+    const from = rewrite ? 0 : Math.max(0, this.savedLength - 1);
+    // Copy now: the simulation keeps running until the transaction writes.
+    const snapshot = structuredClone({ ...rest, ledgerLength: length });
+    const entries = ledger.slice(from).map((entry) => ({ ...entry }));
     const database = await this.open();
     await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(STORE, "readwrite");
+      const transaction = database.transaction([STORE, LEDGER], "readwrite");
       const store = transaction.objectStore(STORE);
-      const request = store.get(REVISION);
+      const bookings = transaction.objectStore(LEDGER);
+      const current = store.get(REVISION);
       const next = this.revision + 1;
       let conflict = false;
-      request.onsuccess = () => {
-        if ((request.result ?? 0) !== this.revision) {
+      current.onsuccess = () => {
+        if ((current.result ?? 0) !== this.revision) {
           conflict = true;
           transaction.abort();
           return;
         }
+        if (rewrite) bookings.clear();
+        entries.forEach((entry, index) => bookings.put(entry, from + index));
         store.put(snapshot, SLOT);
         store.put(next, REVISION);
       };
       transaction.oncomplete = () => {
         this.revision = next;
+        this.savedLedger = ledger;
+        this.savedLength = length;
         resolve();
       };
       transaction.onabort = () =>

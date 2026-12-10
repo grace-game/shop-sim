@@ -41,7 +41,7 @@ import {
   shelfUnits,
   unitCost,
 } from "./inventory.ts";
-import { totalsFor } from "./ledger.ts";
+import { entriesBetween, totalsFor } from "./ledger.ts";
 import { orderTotal, recentSold, soldOutMinutes } from "./ordering.ts";
 import { forecast, researched } from "./research.ts";
 import { isOpen, scheduleFor } from "./schedule.ts";
@@ -213,8 +213,8 @@ function teamCard(state: State): string {
 export function overview(state: State): string {
   const start = Math.floor(state.tick / DAY) * DAY;
   const totals = totalsFor(state, start, start + DAY);
-  const items = state.ledger
-    .filter((entry) => entry.kind === "sales" && entry.tick >= start)
+  const items = entriesBetween(state, start, Infinity)
+    .filter((entry) => entry.kind === "sales")
     .reduce((sum, entry) => sum + (entry.units ?? 0), 0);
   const featured = featuredEvent(state);
   const open = isOpen(state);
@@ -420,9 +420,10 @@ export function financeView(state: State, range: FinancialRange): string {
         ? Math.floor(state.tick / WEEK) * WEEK
         : Math.floor(state.tick / DAY) * DAY;
   const totals = totalsFor(state, from, state.tick + 1);
+  // Only the latest 80 bookings are listed, so only those are read.
   const entries = state.ledger
+    .slice(Math.max(0, state.ledger.length - 80))
     .filter((entry) => entry.tick >= from)
-    .slice(-80)
     .reverse();
   return `${sectionHeader("Finanzen", "Verfolge Geldfluss, Betriebsergebnis und Gründe für entgangene Verkäufe.")}
     <div class="range action-row">${Object.entries({

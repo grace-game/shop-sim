@@ -64,6 +64,8 @@ let restarting = false;
 let conflicted = false;
 
 const TICK_MS = 240;
+// The running game is saved every quarter of a game hour and after each player action.
+const SAVE_EVERY_MINUTES = 15;
 let progress = 0;
 let previousActors: Actors;
 let currentActors: Actors;
@@ -73,6 +75,8 @@ let lastRefresh = 0;
 let refreshedTick = -1;
 let sidebarMarkup = "";
 let lastModalMarkup = "";
+let savedSlot = -1;
+let saveQueued = false;
 
 function dialog(): HTMLDialogElement {
   return document.querySelector<HTMLDialogElement>("#management")!;
@@ -200,6 +204,10 @@ function frame(now: number): void {
       });
       currentActors = actorsAt(state);
       dirty = true;
+    }
+    if (Math.floor(state.tick / SAVE_EVERY_MINUTES) !== savedSlot) {
+      savedSlot = Math.floor(state.tick / SAVE_EVERY_MINUTES);
+      void save();
     }
     sceneAnimation?.draw(previousActors, currentActors, progress, state.tick);
     if (state.tick !== refreshedTick && now - lastRefresh >= 180) {
@@ -519,6 +527,7 @@ app.addEventListener("change", (event) => {
   if (worker && workerById(state, worker)) {
     setRole(state, worker, input.value as Role);
     dirty = true;
+    void save();
   }
 });
 
@@ -536,6 +545,7 @@ app.addEventListener("input", (event) => {
       orderTotal(state),
     );
     dirty = true;
+    void save();
   }
 });
 
@@ -590,7 +600,12 @@ app.addEventListener("submit", (event) => {
 });
 
 async function save(): Promise<void> {
-  if (!dirty || !allowSave || pendingSave || restarting) return;
+  if (!dirty || !allowSave || restarting) return;
+  if (pendingSave) {
+    // Changes made while a save is running are written right after it.
+    saveQueued = true;
+    return;
+  }
   dirty = false;
   pendingSave = storage.save(state);
   const label = document.querySelector("#save-status")!;
@@ -605,6 +620,10 @@ async function save(): Promise<void> {
     }
   } finally {
     pendingSave = undefined;
+    if (saveQueued) {
+      saveQueued = false;
+      void save();
+    }
   }
 }
 
@@ -737,10 +756,11 @@ async function start(): Promise<void> {
   mountScene();
   await save();
   requestAnimationFrame(frame);
-  window.setInterval(() => void save(), 850);
+  savedSlot = Math.floor(state.tick / SAVE_EVERY_MINUTES);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") void save();
   });
+  window.addEventListener("pagehide", () => void save());
 }
 
 void start();

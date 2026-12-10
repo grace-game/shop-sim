@@ -1,6 +1,6 @@
-import { record } from "./ledger.ts";
+import { entriesBetween, record } from "./ledger.ts";
 import { inRefillTransit, shelfUnits } from "./inventory.ts";
-import { CATALOG, DAY, PRODUCTS } from "./model.ts";
+import { CATALOG, DAY, PRODUCTS, WEEK } from "./model.ts";
 import type { Product, State } from "./model.ts";
 import { cartonCount } from "./stockroom.ts";
 
@@ -51,12 +51,9 @@ export function order(state: State): string | undefined {
 }
 
 export function recentSold(state: State, product: Product): number {
-  return state.ledger.reduce(
+  return entriesBetween(state, state.tick - DAY, state.tick + 1).reduce(
     (sum, item) =>
-      item.kind === "sales" &&
-      item.product === product &&
-      item.tick >= state.tick - DAY &&
-      item.tick <= state.tick
+      item.kind === "sales" && item.product === product
         ? sum + (item.units ?? 0)
         : sum,
     0,
@@ -111,5 +108,18 @@ export function trackAvailability(state: State): void {
       !inRefillTransit(state, product)
     )
       addMinute(state.availability[product].soldOut, state.tick);
+  }
+}
+
+/**
+ * Forgets availability periods that no report reads any more: the forecast looks back one
+ * week, the sold-out time one day.
+ */
+export function pruneAvailability(state: State): void {
+  const horizon = state.tick - WEEK - DAY;
+  for (const product of PRODUCTS) {
+    const periods = state.availability[product];
+    periods.saleable = periods.saleable.filter((period) => period.to > horizon);
+    periods.soldOut = periods.soldOut.filter((period) => period.to > horizon);
   }
 }

@@ -57,37 +57,103 @@ export function distance(a: Point, b: Point): number {
   return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 }
 
+export function tileKey(layout: Layout, p: Point): number {
+  return p.y * layout.width + p.x;
+}
+
+/** Extra obstacles that change from minute to minute, such as people. */
+export type Blocked = (point: Point) => boolean;
+const nothingBlocked: Blocked = () => false;
+
+/**
+ * Breadth-first search over walkable tiles, starting at `from`. Every step costs the same,
+ * so the first visit of a tile is on a shortest route. Returns the predecessor of each
+ * reached tile (-1 for the start, -2 for unreached tiles) and its walking distance.
+ */
+function search(
+  layout: Layout,
+  from: Point,
+  blocked: readonly Point[],
+  door: number,
+  extra: Blocked,
+  stopAt?: Point,
+): { previous: Int32Array; distance: Int32Array } {
+  const size = layout.width * layout.height;
+  const forbidden = new Uint8Array(size);
+  for (const p of blocked)
+    if (inBounds(layout, p)) forbidden[tileKey(layout, p)] = 1;
+  const previous = new Int32Array(size).fill(-2);
+  const distance = new Int32Array(size).fill(-1);
+  const start = tileKey(layout, from);
+  previous[start] = -1;
+  distance[start] = 0;
+  const queue = [from];
+  for (let index = 0; index < queue.length; index++) {
+    const current = queue[index];
+    if (stopAt && same(current, stopAt)) break;
+    for (const next of neighbors(layout, current)) {
+      const key = tileKey(layout, next);
+      if (
+        previous[key] !== -2 ||
+        forbidden[key] ||
+        throughWall(current, next, door) ||
+        extra(next)
+      )
+        continue;
+      const here = tileKey(layout, current);
+      previous[key] = here;
+      distance[key] = distance[here] + 1;
+      queue.push(next);
+    }
+  }
+  return { previous, distance };
+}
+
+/** Shortest route without the start tile, or null when `to` cannot be reached. */
 export function path(
   layout: Layout,
   from: Point,
   to: Point,
-  blocked: Point[],
+  blocked: readonly Point[],
   door = layout.doorRow,
+  extra: Blocked = nothingBlocked,
 ): Point[] | null {
-  const key = (p: Point) => p.y * layout.width + p.x;
-  const frontier = [{ point: from, steps: [] as Point[] }];
-  const best = new Map<number, number>([[key(from), 0]]);
-  const forbidden = new Set(blocked.map(key));
-  while (frontier.length) {
-    frontier.sort(
-      (a, b) =>
-        a.steps.length +
-        distance(a.point, to) -
-        b.steps.length -
-        distance(b.point, to),
-    );
-    const current = frontier.shift()!;
-    if (same(current.point, to)) return current.steps;
-    for (const next of neighbors(layout, current.point)) {
-      const cost = current.steps.length + 1;
-      if (throughWall(current.point, next, door)) continue;
-      if (forbidden.has(key(next)) || cost >= (best.get(key(next)) ?? Infinity))
-        continue;
-      best.set(key(next), cost);
-      frontier.push({ point: next, steps: [...current.steps, next] });
-    }
+  if (same(from, to)) return [];
+  const { previous } = search(layout, from, blocked, door, extra, to);
+  let key = tileKey(layout, to);
+  if (previous[key] === -2) return null;
+  const route: Point[] = [];
+  while (previous[key] !== -1) {
+    route.push({ x: key % layout.width, y: Math.floor(key / layout.width) });
+    key = previous[key];
   }
-  return null;
+  return route.reverse();
+}
+
+/** Which tiles can be reached from `from`: one flood fill instead of a search per tile. */
+export function reachable(
+  layout: Layout,
+  from: Point,
+  blocked: readonly Point[],
+  door = layout.doorRow,
+): (point: Point) => boolean {
+  const { distance } = search(layout, from, blocked, door, nothingBlocked);
+  return (point) => distance[tileKey(layout, point)] >= 0;
+}
+
+/**
+ * Walking distance of every tile to `target` (-1 where unreachable). Moves are symmetric,
+ * so a search started at the target yields the distance from every tile to it.
+ */
+export function distanceField(
+  layout: Layout,
+  target: Point,
+  blocked: readonly Point[],
+  door = layout.doorRow,
+): Int32Array {
+  if (blocked.some((p) => same(p, target)))
+    return new Int32Array(layout.width * layout.height).fill(-1);
+  return search(layout, target, blocked, door, nothingBlocked).distance;
 }
 
 export function checkoutPositions(
@@ -163,15 +229,12 @@ export function buildError(
   ) {
     return "Dieses Feld ist belegt oder ein fester Zugang.";
   }
+  const connected = reachable(layout, layout.entrance, blocked, door);
   for (let y = 0; y < layout.height; y++) {
     for (let x = 0; x < layout.width; x++) {
       const tile = { x, y };
-      if (
-        !blocked.some((item) => same(item, tile)) &&
-        path(layout, layout.entrance, tile, blocked, door) === null
-      ) {
+      if (!blocked.some((item) => same(item, tile)) && !connected(tile))
         return "Der Bau würde einen Zugang blockieren.";
-      }
     }
   }
   for (const item of blocked) {

@@ -1,13 +1,28 @@
 import { CLOSED, DAY, DEFAULT_HOURS } from "./model.ts";
 import type { Schedule, State } from "./model.ts";
 
+// Week numbers with a template, newest first. `editSchedule` replaces `state.weeks` instead of
+// changing it, so the sorted keys can be cached per weeks object.
+const sortedWeeks = new WeakMap<State["weeks"], number[]>();
+
+function templateWeeks(state: State): number[] {
+  let weeks = sortedWeeks.get(state.weeks);
+  if (!weeks) {
+    weeks = Object.keys(state.weeks)
+      .map(Number)
+      .sort((a, b) => b - a);
+    sortedWeeks.set(state.weeks, weeks);
+  }
+  return weeks;
+}
+
 /** The recurring weekly template for a day, without one-off exceptions. */
 export function templateFor(state: State, day: number): Schedule {
   const weekday = day % 7;
-  const week = Object.keys(state.weeks)
-    .map(Number)
-    .filter((key) => key <= Math.floor(day / 7) && state.weeks[key][weekday])
-    .sort((a, b) => b - a)[0];
+  const current = Math.floor(day / 7);
+  const week = templateWeeks(state).find(
+    (key) => key <= current && state.weeks[key][weekday],
+  );
   if (week !== undefined) return state.weeks[week][weekday];
   return weekday === 6 ? CLOSED : DEFAULT_HOURS;
 }
@@ -59,7 +74,10 @@ export function editSchedule(
     state.exceptions[day] = proposed;
   } else {
     const week = Math.floor(day / 7);
-    (state.weeks[week] ??= {})[day % 7] = proposed;
+    state.weeks = {
+      ...state.weeks,
+      [week]: { ...state.weeks[week], [day % 7]: proposed },
+    };
   }
 }
 

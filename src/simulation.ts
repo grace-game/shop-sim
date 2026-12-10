@@ -2,8 +2,8 @@ import { generateCustomer, nextCustomerStep } from "./customers.ts";
 import { same } from "./layout.ts";
 import { DAY } from "./model.ts";
 import type { State, Worker } from "./model.ts";
-import { occupiedByPeople } from "./movement.ts";
-import { trackAvailability } from "./ordering.ts";
+import { Occupancy } from "./movement.ts";
+import { pruneAvailability, trackAvailability } from "./ordering.ts";
 import { scheduleFor } from "./schedule.ts";
 import { beginShift, workerTurn } from "./staff.ts";
 import type { Payment } from "./tasks.ts";
@@ -30,25 +30,27 @@ export function advance(
     }
     const hours = scheduleFor(state, Math.floor(state.tick / DAY));
     const local = state.tick % DAY;
+    if (local === 0) pruneAvailability(state);
+    // Who stands where is built once per minute and kept up to date by every move.
+    const occupancy = Occupancy.of(state);
     const open = local >= hours.open && local < hours.close;
     const onShift = local >= hours.start && local < hours.end;
     if (onShift)
       for (const worker of state.workers)
-        if (worker.kind === "employee") beginShift(state, worker);
-    if (
-      open &&
-      !occupiedByPeople(state).some((point) =>
-        same(point, state.layout.entrance),
-      )
-    ) {
+        if (worker.kind === "employee") beginShift(state, worker, occupancy);
+    if (open && !occupancy.has(state.layout.entrance)) {
       (options.customerArrival ?? generateCustomer)(state);
+      occupancy.addNewcomers(state);
     }
-    for (const customer of state.customers) nextCustomerStep(state, customer);
-    state.customers = state.customers.filter(
-      (customer) =>
-        customer.stage !== "exit" ||
-        !same(customer.point, state.layout.entrance),
-    );
+    for (const customer of state.customers)
+      nextCustomerStep(state, customer, occupancy);
+    state.customers = state.customers.filter((customer) => {
+      const gone =
+        customer.stage === "exit" &&
+        same(customer.point, state.layout.entrance);
+      if (gone) occupancy.place(customer, false);
+      return !gone;
+    });
     // After closing, customers already inside may still finish their purchase.
     const finishingCustomers =
       !open && state.customers.some((customer) => customer.stage !== "exit");
@@ -68,6 +70,7 @@ export function advance(
         ceo ? finishingCustomers : afterClose,
         moved,
         options.onPayment,
+        occupancy,
       );
     }
     if (open) trackAvailability(state);

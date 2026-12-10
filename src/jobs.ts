@@ -11,7 +11,13 @@ import type {
   Work,
   Worker,
 } from "./model.ts";
-import { approaches, move, occupiedByPeople } from "./movement.ts";
+import {
+  approaches,
+  move,
+  nobodyInTheWay,
+  type Blocked,
+  type Occupancy,
+} from "./movement.ts";
 import { stockroomUsage } from "./stockroom.ts";
 
 /** Work the store needs right now, in priority order. Workers claim jobs that suit their role. */
@@ -43,7 +49,8 @@ export function* openJobs(state: State): Generator<Job> {
       if (
         shelf.kind === product &&
         shelf.units < CATALOG[product].shelfUnits &&
-        approaches(state, shelf, state.layout.backroom, []).length > 0
+        approaches(state, shelf, state.layout.backroom, nobodyInTheWay).length >
+          0
       )
         yield { kind: "refill", role: "stock", product, shelf };
   }
@@ -102,7 +109,7 @@ function planCheckout(
   worker: Worker,
   customer: Customer,
   claims: Claims,
-  occupied: Point[],
+  occupied: Blocked,
 ): Work | undefined {
   const station = state.furniture.find(
     (item) =>
@@ -122,11 +129,9 @@ function planCheckout(
     (other) =>
       other !== worker && !other.task && same(other.point, positions.staff),
   );
-  const obstacles = occupied.filter(
-    (point) => !idle.some((other) => same(other.point, point)),
-  );
-  if (!move(state, worker.point, positions.staff, state.furniture, obstacles))
-    return;
+  const obstacles: Blocked = (point) =>
+    occupied(point) && !idle.some((other) => same(other.point, point));
+  if (!move(state, worker.point, positions.staff, obstacles)) return;
   return {
     kind: "checkout",
     customer: customer.id,
@@ -139,11 +144,10 @@ function planAdvice(
   state: State,
   worker: Worker,
   customer: Customer,
-  occupied: Point[],
+  occupied: Blocked,
 ): Work | undefined {
   const target = approaches(state, customer.point, worker.point, occupied).find(
-    (point) =>
-      move(state, worker.point, point, state.furniture, occupied) !== undefined,
+    (point) => move(state, worker.point, point, occupied) !== undefined,
   );
   if (!target) return;
   return {
@@ -159,13 +163,15 @@ function plan(
   worker: Worker,
   job: Job,
   claims: Claims,
+  occupancy: Occupancy,
 ): Work | undefined {
   const { backroom, dock } = state.layout;
   if (job.kind === "checkout" || job.kind === "advise") {
     if (claims.customers.has(job.customer.id)) return;
-    const occupied = [...occupiedByPeople(state), ...claims.tiles].filter(
-      (point) => !same(point, worker.point),
-    );
+    // Other people and the work tiles of colleagues are in the way, the own tile is not.
+    const occupied: Blocked = (point) =>
+      !same(point, worker.point) &&
+      (occupancy.has(point) || claimed(claims.tiles, point));
     return job.kind === "checkout"
       ? planCheckout(state, worker, job.customer, claims, occupied)
       : planAdvice(state, worker, job.customer, occupied);
@@ -241,6 +247,7 @@ export function nextWork(
   state: State,
   worker: Worker,
   finishing: boolean,
+  occupancy: Occupancy,
 ): Work | undefined {
   const claims = claimsOf(state, worker);
   if (!finishing) {
@@ -251,7 +258,7 @@ export function nextWork(
   for (const job of openJobs(state)) {
     if (job.role === "stock" && finishing) return;
     if (!allowed(worker, job.role)) continue;
-    const work = plan(state, worker, job, claims);
+    const work = plan(state, worker, job, claims, occupancy);
     if (work) return work;
   }
 }

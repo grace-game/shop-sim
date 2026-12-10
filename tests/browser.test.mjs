@@ -150,7 +150,7 @@ for (const name of selected) {
         saved = await page.evaluate(
           () =>
             new Promise((resolve) => {
-              const open = indexedDB.open("shop-sim", 1);
+              const open = indexedDB.open("shop-sim", 2);
               open.onerror = () => resolve(false);
               open.onsuccess = () => {
                 const db = open.result;
@@ -161,8 +161,12 @@ for (const name of selected) {
                 request.onsuccess = () => {
                   const save = request.result;
                   db.close();
+                  // The ledger lives in its own store; the snapshot only counts it.
                   resolve(
-                    save?.tick === 600 && save?.deliveries[0]?.units === 20,
+                    save?.tick === 600 &&
+                      save?.deliveries[0]?.units === 20 &&
+                      !("ledger" in save) &&
+                      save.ledgerLength > 0,
                   );
                 };
                 request.onerror = () => {
@@ -301,7 +305,7 @@ for (const name of selected) {
         () =>
           new Promise((resolve) => {
             const deadline = performance.now() + 4000;
-            const open = indexedDB.open("shop-sim", 1);
+            const open = indexedDB.open("shop-sim", 2);
             open.onerror = () => resolve(false);
             open.onsuccess = () => {
               const db = open.result;
@@ -421,7 +425,7 @@ for (const name of selected) {
       await second.evaluate(
         () =>
           new Promise((resolve, reject) => {
-            const open = indexedDB.open("shop-sim", 1);
+            const open = indexedDB.open("shop-sim", 2);
             open.onerror = () => reject(open.error);
             open.onsuccess = () => {
               const db = open.result;

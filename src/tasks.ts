@@ -18,7 +18,7 @@ import type {
   Work,
   Worker,
 } from "./model.ts";
-import { approaches, occupiedByPeople } from "./movement.ts";
+import { approaches, nobodyInTheWay, type Occupancy } from "./movement.ts";
 import { stockroomUsage } from "./stockroom.ts";
 
 export interface Payment {
@@ -88,6 +88,7 @@ function refillStep(
   state: State,
   task: Extract<Work, { kind: "refill" }>,
   action: StepAction,
+  occupancy: Occupancy,
 ): Outcome {
   const stock = state.inventory[task.product];
   if (action === "returnGoods") {
@@ -118,8 +119,8 @@ function refillStep(
       state,
       shelf,
       backroom,
-      occupiedByPeople(state).filter((point) => !same(point, backroom)),
-    )[0] ?? approaches(state, shelf, backroom, [])[0];
+      (point) => !same(point, backroom) && occupancy.has(point),
+    )[0] ?? approaches(state, shelf, backroom, nobodyInTheWay)[0];
   if (!amount || !target) return "done";
   stock.backroom -= amount;
   task.carried = amount;
@@ -192,6 +193,7 @@ export function workOnStep(
   state: State,
   worker: Worker,
   onPayment: PaymentListener,
+  occupancy: Occupancy,
 ): void {
   const task = worker.task!;
   const step = task.steps[0];
@@ -202,7 +204,7 @@ export function workOnStep(
       ? deliveryStep(state, task, step.action)
       : "customer" in task
         ? serviceStep(state, task, onPayment)
-        : refillStep(state, task, step.action);
+        : refillStep(state, task, step.action, occupancy);
   task.steps.shift();
   if (outcome === "done" || !task.steps.length) worker.task = null;
 }

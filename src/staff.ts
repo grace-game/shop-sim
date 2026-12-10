@@ -9,7 +9,7 @@ import {
 import { record } from "./ledger.ts";
 import { CATALOG, isProduct, WAGE_PER_MINUTE, workerById } from "./model.ts";
 import type { Point, Role, State, Work, Worker, WorkerId } from "./model.ts";
-import { approaches, move, occupiedByPeople } from "./movement.ts";
+import { approaches, move, relocate, type Occupancy } from "./movement.ts";
 import {
   deferTask,
   serviceStillValid,
@@ -83,14 +83,19 @@ export function requestRefill(
 }
 
 /** Employees whose shift begins step off a tile that a customer or colleague took meanwhile. */
-export function beginShift(state: State, worker: Worker): void {
+export function beginShift(
+  state: State,
+  worker: Worker,
+  occupancy: Occupancy,
+): void {
   if (worker.status !== "offDuty") return;
-  const occupied = occupiedByPeople(state);
-  if (occupied.some((point) => same(point, worker.point))) {
+  const occupied = occupancy.for(worker);
+  if (occupied(worker.point)) {
     const free = approaches(state, worker.point, worker.point, occupied)[0];
     if (free) worker.point = free;
   }
   worker.status = "ready";
+  occupancy.place(worker);
 }
 
 function onDuty(worker: Worker): boolean {
@@ -110,7 +115,7 @@ function giveWay(
   state: State,
   worker: Worker,
   target: Point,
-  occupied: Point[],
+  occupancy: Occupancy,
   moved: Set<Worker>,
 ): void {
   const door = storageDoor(state.layout, state.furniture);
@@ -133,7 +138,7 @@ function giveWay(
         ].some((blocked) => same(tile, blocked)),
     );
     if (free) {
-      blocker.point = free;
+      relocate(occupancy, blocker, free);
       moved.add(blocker);
     }
     return;
@@ -142,12 +147,11 @@ function giveWay(
   const escape = neighbors(state.layout, worker.point).find(
     (tile) =>
       !throughWall(worker.point, tile, door) &&
-      ![...state.furniture, ...occupied, target].some((blocked) =>
-        same(tile, blocked),
-      ),
+      !occupancy.has(tile, worker) &&
+      ![...state.furniture, target].some((blocked) => same(tile, blocked)),
   );
   if (escape) {
-    worker.point = escape;
+    relocate(occupancy, worker, escape);
     moved.add(worker);
   }
 }
@@ -163,20 +167,27 @@ export function workerTurn(
   finishing: boolean,
   moved: Set<Worker>,
   onPayment: PaymentListener,
+  occupancy: Occupancy,
 ): void {
   if (!worker.task && (active || finishing))
-    worker.task = nextWork(state, worker, !active || finishing) ?? null;
+    worker.task =
+      nextWork(state, worker, !active || finishing, occupancy) ?? null;
   const task = worker.task;
   if (worker.kind === "employee" && (active || task))
     record(state, "wages", WAGE_PER_MINUTE);
   worker.status = task ? "working" : active ? "ready" : "offDuty";
+  occupancy.place(worker, onDuty(worker));
   if (state.tick % worker.speed || moved.has(worker)) return;
   if (!task) {
     if (active && standsOnCustomerSpot(state, worker)) {
-      const occupied = occupiedByPeople(state);
-      const free = approaches(state, worker.point, worker.point, occupied)[0];
+      const free = approaches(
+        state,
+        worker.point,
+        worker.point,
+        occupancy.for(),
+      )[0];
       if (free) {
-        worker.point = free;
+        relocate(occupancy, worker, free);
         moved.add(worker);
       }
     }
@@ -189,18 +200,12 @@ export function workerTurn(
   const target = task.steps[0].at;
   if (same(worker.point, target)) {
     worker.impeded = 0;
-    workOnStep(state, worker, onPayment);
+    workOnStep(state, worker, onPayment, occupancy);
     return;
   }
-  const occupied = [
-    ...state.workers
-      .filter((other) => other !== worker && onDuty(other))
-      .map((other) => other.point),
-    ...state.customers.map((customer) => customer.point),
-  ];
-  const step = move(state, worker.point, target, state.furniture, occupied);
+  const step = move(state, worker.point, target, occupancy.for(worker));
   if (step) {
-    worker.point = step;
+    relocate(occupancy, worker, step);
     moved.add(worker);
     worker.impeded = 0;
     return;
@@ -208,7 +213,7 @@ export function workerTurn(
   worker.impeded++;
   worker.status = "waiting";
   if (worker.impeded >= GIVE_WAY_AFTER)
-    giveWay(state, worker, target, occupied, moved);
+    giveWay(state, worker, target, occupancy, moved);
   if (worker.impeded >= DEFER_AFTER) {
     worker.status = "deferred";
     deferTask(state, worker);

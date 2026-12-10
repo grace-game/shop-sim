@@ -11,7 +11,7 @@ import { inRefillTransit, shelfUnits } from "./inventory.ts";
 import { checkoutPositions, distance, same } from "./layout.ts";
 import { CATALOG, isProduct, PRODUCTS, random } from "./model.ts";
 import type { Customer, LossReason, State } from "./model.ts";
-import { approaches, move, occupiedByPeople } from "./movement.ts";
+import { approaches, move, relocate, type Occupancy } from "./movement.ts";
 
 /** Chance per open minute that someone enters at normal demand and without brand bonus. */
 export const ARRIVAL_CHANCE = 0.041;
@@ -91,13 +91,16 @@ export function missingStockReason(
   return "soldOut";
 }
 
-export function nextCustomerStep(state: State, customer: Customer): void {
+export function nextCustomerStep(
+  state: State,
+  customer: Customer,
+  occupancy: Occupancy,
+): void {
   const walls = state.furniture;
-  const occupied = occupiedByPeople(state, customer);
+  const occupied = occupancy.for(customer);
   if (customer.stage === "exit") {
-    customer.point =
-      move(state, customer.point, state.layout.entrance, walls, occupied) ??
-      customer.point;
+    const step = move(state, customer.point, state.layout.entrance, occupied);
+    if (step) relocate(occupancy, customer, step);
     return;
   }
   if (state.tick >= customer.deadline) {
@@ -139,24 +142,18 @@ export function nextCustomerStep(state: State, customer: Customer): void {
         )
       )
         continue;
-      const step = move(
-        state,
-        customer.point,
-        positions.customer,
-        walls,
-        occupied,
-      );
+      const step = move(state, customer.point, positions.customer, occupied);
       if (!step) continue;
       customer.station = { x: station.x, y: station.y };
-      customer.point = step;
+      relocate(occupancy, customer, step);
       return;
     }
     for (const target of approaches(state, station, customer.point, occupied)) {
-      const step = move(state, customer.point, target, walls, occupied);
+      const step = move(state, customer.point, target, occupied);
       if (!step) continue;
       customer.station = { x: station.x, y: station.y };
       if (!same(customer.point, target)) {
-        customer.point = step;
+        relocate(occupancy, customer, step);
         return;
       }
       if (!station.units)

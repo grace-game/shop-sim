@@ -1,6 +1,6 @@
 import { weightedMinutes, demandMultiplier } from "./calendar.ts";
 import { inRefillTransit, shelfUnits } from "./inventory.ts";
-import { record } from "./ledger.ts";
+import { entriesBetween, record } from "./ledger.ts";
 import { DAY, PRODUCTS, RESEARCH_COST, RESEARCH_TIME, WEEK } from "./model.ts";
 import type { Product, State } from "./model.ts";
 import { DELIVERY_TIME, minutesIn } from "./ordering.ts";
@@ -26,13 +26,8 @@ export function forecast(state: State, product: Product) {
   const periods = state.availability[product].saleable;
   const sample = minutesIn(periods, from, state.tick);
   // Event sales are scaled back to normal demand so the base rate is not inflated.
-  const baseSales = state.ledger
-    .filter(
-      (entry) =>
-        entry.kind === "sales" &&
-        entry.product === product &&
-        entry.tick >= from,
-    )
+  const baseSales = entriesBetween(state, from, Infinity)
+    .filter((entry) => entry.kind === "sales" && entry.product === product)
     .reduce(
       (sum, item) =>
         sum + (item.units ?? 0) / demandMultiplier(state, product, item.tick),
