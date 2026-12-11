@@ -70,6 +70,49 @@ export function entriesBetween(
   );
 }
 
+type CashEntry = Entry & { kind: Exclude<Entry["kind"], "cogs"> };
+
+function isCashEntry(entry: Entry): entry is CashEntry {
+  return entry.kind !== "cogs";
+}
+
+export function latestCashEntries(
+  state: State,
+  from: number,
+  to: number,
+  limit: number,
+): CashEntry[] {
+  const first = firstIndexAt(state.ledger, from);
+  const entries: CashEntry[] = [];
+  for (
+    let index = firstIndexAt(state.ledger, to) - 1;
+    index >= first && entries.length < limit;
+    index--
+  ) {
+    const entry = state.ledger[index];
+    if (isCashEntry(entry)) entries.push(entry);
+  }
+  return entries;
+}
+
+export function articleSalesFor(state: State, from: number, to: number) {
+  const totals = new Map<
+    Product,
+    { units: number; revenue: number; cost: number }
+  >();
+  for (const entry of entriesBetween(state, from, to)) {
+    if (!entry.product || (entry.kind !== "sales" && entry.kind !== "cogs"))
+      continue;
+    const row = totals.get(entry.product) ?? { units: 0, revenue: 0, cost: 0 };
+    if (entry.kind === "sales") {
+      row.units += entry.units ?? 0;
+      row.revenue += entry.cents;
+    } else row.cost += entry.cents;
+    totals.set(entry.product, row);
+  }
+  return totals;
+}
+
 interface DayIndex {
   /** Number of leading entries summed into `days`; the last entry is never included. */
   counted: number;

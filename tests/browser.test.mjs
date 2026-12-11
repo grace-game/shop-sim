@@ -788,6 +788,26 @@ for (const name of selected) {
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Finanzen", exact: true }).click();
       await page.getByText("Verkauf · Chips").waitFor();
+      const transactions = page.locator(".ledger");
+      assert.equal(await transactions.getByText("Wareneinsatz").count(), 0);
+      const report = page.getByRole("table", {
+        name: "Absatz und Gewinn je Artikel",
+      });
+      const chipsSales = report.getByRole("row", { name: /Chips Standard/ });
+      await chipsSales.getByText("1 Stück", { exact: true }).waitFor();
+      await chipsSales.getByText(/0,80\s*€/).waitFor();
+      const article = page.getByLabel("Artikel", { exact: true });
+      const quality = page.getByLabel("Qualität", { exact: true });
+      await article.selectOption("chips");
+      await quality.selectOption("red");
+      await page.getByText(/Keine Verkäufe für diese Auswahl/).waitFor();
+      await transactions.getByText("Verkauf · Chips").waitFor();
+      await quality.selectOption("blue");
+      await chipsSales.waitFor();
+      await page.getByRole("button", { name: "Heute", exact: true }).click();
+      assert.equal(await article.inputValue(), "chips");
+      assert.equal(await quality.inputValue(), "blue");
+      await chipsSales.waitFor();
     } finally {
       await browser.close();
     }

@@ -3,10 +3,12 @@ import { icon } from "./icons.ts";
 import { drawScene, SceneAnimation } from "./scene.ts";
 import { actorsAt, type Actors } from "./motion.ts";
 import {
+  BASE_PRODUCTS,
   CATALOG,
   createState,
   DAY,
   fixtures,
+  GRADES,
   PRODUCTS,
   QUALITY,
   workerById,
@@ -52,7 +54,7 @@ import {
   teamView,
   time,
 } from "./views.ts";
-import type { FinancialRange, View } from "./views.ts";
+import type { ArticleFilters, FinancialRange, View } from "./views.ts";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const footballPlaytest =
@@ -73,6 +75,7 @@ let moving: number | null = null;
 let speed = 1;
 let selectedDay = 0;
 let range: FinancialRange = "week";
+const articleFilters: ArticleFilters = { article: "all", quality: "all" };
 let allowSave = true;
 let dirty = false;
 let pendingSave: Promise<void> | undefined;
@@ -154,7 +157,7 @@ function modalMarkup(): string {
         inventory: () => inventoryView(state),
         planning: () => planningView(state, selectedDay),
         calendar: () => calendarView(state),
-        finance: () => financeView(state, range),
+        finance: () => financeView(state, range, articleFilters),
         research: () => researchView(state),
         team: () => teamView(state),
         settings: () => settingsView(footballPlaytest),
@@ -186,6 +189,27 @@ function refreshDeliveryPreview(): void {
   if (preview && preview.innerHTML !== markup) preview.innerHTML = markup;
 }
 
+function refreshFinance(): void {
+  const template = document.createElement("template");
+  template.innerHTML = financeView(state, range, articleFilters);
+  for (const updated of template.content.querySelectorAll<HTMLElement>(
+    "[data-finance-live]",
+  )) {
+    const current = dialog().querySelector(
+      `[data-finance-live="${updated.dataset.financeLive}"]`,
+    )!;
+    if (current.isEqualNode(updated)) continue;
+    const table = current.querySelector<HTMLElement>(".table-wrap");
+    const scroll = table && { top: table.scrollTop, left: table.scrollLeft };
+    const updatedTable = updated.querySelector<HTMLElement>(".table-wrap");
+    current.replaceWith(updated);
+    if (scroll && updatedTable) {
+      updatedTable.scrollTop = scroll.top;
+      updatedTable.scrollLeft = scroll.left;
+    }
+  }
+}
+
 function refreshPanel(): void {
   refreshSidebar();
   sceneAnimation?.updateStock(state);
@@ -194,21 +218,7 @@ function refreshPanel(): void {
   if (view === "stock") refreshDeliveryPreview();
   const modalContent = dialog().querySelector("#modal-body")!;
   if (view === "finance") {
-    const template = document.createElement("template");
-    template.innerHTML = modalMarkup();
-    const current = modalContent.querySelector(".finance-live")!;
-    const updated = template.content.querySelector(".finance-live")!;
-    if (current.isEqualNode(updated)) return;
-    const ledger = current.querySelector<HTMLElement>(".ledger");
-    const scroll = ledger
-      ? { top: ledger.scrollTop, left: ledger.scrollLeft }
-      : undefined;
-    current.replaceWith(updated);
-    const updatedLedger = updated.querySelector<HTMLElement>(".ledger");
-    if (scroll && updatedLedger) {
-      updatedLedger.scrollTop = scroll.top;
-      updatedLedger.scrollLeft = scroll.left;
-    }
+    refreshFinance();
   } else if (view !== "build" && view !== "settings") {
     const focus = document.activeElement;
     if (modalContent.contains(focus) && !focus?.matches("h1")) return;
@@ -598,6 +608,16 @@ app.addEventListener("change", (event) => {
   const input = event.target;
   if (!(input instanceof HTMLSelectElement)) return;
   if (input.hasAttribute("data-speed")) speed = Number(input.value);
+  if (input.hasAttribute("data-finance-article")) {
+    articleFilters.article =
+      BASE_PRODUCTS.find((article) => article === input.value) ?? "all";
+    refreshFinance();
+  }
+  if (input.hasAttribute("data-finance-quality")) {
+    articleFilters.quality =
+      GRADES.find((grade) => grade === input.value) ?? "all";
+    refreshFinance();
+  }
   const worker = input.dataset.role;
   if (conflicted && worker) {
     render();
@@ -732,6 +752,8 @@ async function restart(): Promise<void> {
     closeModal();
     build = null;
     moving = null;
+    articleFilters.article = "all";
+    articleFilters.quality = "all";
     progress = 0;
     previousActors = currentActors = actorsAt(state);
     allowSave = true;

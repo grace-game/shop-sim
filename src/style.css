@@ -1578,3 +1578,12 @@ th small,
   flex: 0 0 auto;
   vertical-align: middle;
 }
+
+.finance-filters > div {
+  display: grid;
+  gap: 4px;
+}
+.finance-filters label {
+  color: var(--muted);
+  font-size: 0.78rem;
+}

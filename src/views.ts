@@ -24,6 +24,7 @@ import {
   WEEK,
 } from "./model.ts";
 import type {
+  BaseProduct,
   CustomerGroup,
   DemandEvent,
   Fixture,
@@ -43,7 +44,12 @@ import {
   unitCost,
   valuedUnits,
 } from "./inventory.ts";
-import { entriesBetween, totalsFor } from "./ledger.ts";
+import {
+  articleSalesFor,
+  entriesBetween,
+  latestCashEntries,
+  totalsFor,
+} from "./ledger.ts";
 import {
   expectedArrival,
   orderTotal,
@@ -108,7 +114,6 @@ const stages = {
 const bookingTypes = {
   purchase: "Wareneinkauf",
   sales: "Verkauf",
-  cogs: "Wareneinsatz",
   wages: "Lohn",
   build: "Ladenbau",
   research: "Forschung",
@@ -550,7 +555,44 @@ export function calendarView(state: State): string {
 }
 
 export type FinancialRange = "today" | "week" | "all";
-export function financeView(state: State, range: FinancialRange): string {
+export interface ArticleFilters {
+  article: BaseProduct | "all";
+  quality: Grade | "all";
+}
+
+function financeArticles(
+  state: State,
+  from: number,
+  filters: ArticleFilters,
+): string {
+  const totals = articleSalesFor(state, from, state.tick + 1);
+  const rows = PRODUCTS.flatMap((product) => {
+    const { base, grade } = CATALOG[product];
+    const total = totals.get(product);
+    return total &&
+      (filters.article === "all" || filters.article === base) &&
+      (filters.quality === "all" || filters.quality === grade)
+      ? [{ product, ...total }]
+      : [];
+  });
+  if (!rows.length)
+    return "<p>Keine Verkäufe für diese Auswahl im gewählten Zeitraum.</p>";
+
+  return `<div class="table-wrap"><table aria-labelledby="finance-articles"><thead><tr>
+    <th scope="col">Artikel</th><th scope="col">Verkauft</th><th scope="col">Umsatz</th><th scope="col">Rohertrag</th></tr></thead>
+    <tbody>${rows
+      .map(
+        ({ product, units, revenue, cost }) =>
+          `<tr><th scope="row">${productLabel(product)}</th><td>${units} Stück</td><td>${money(revenue)}</td><td>${money(revenue - cost)}</td></tr>`,
+      )
+      .join("")}</tbody></table></div>`;
+}
+
+export function financeView(
+  state: State,
+  range: FinancialRange,
+  filters: ArticleFilters = { article: "all", quality: "all" },
+): string {
   const from =
     range === "all"
       ? 0
@@ -558,11 +600,7 @@ export function financeView(state: State, range: FinancialRange): string {
         ? Math.floor(state.tick / WEEK) * WEEK
         : Math.floor(state.tick / DAY) * DAY;
   const totals = totalsFor(state, from, state.tick + 1);
-  // Only the latest 80 bookings are listed, so only those are read.
-  const entries = state.ledger
-    .slice(Math.max(0, state.ledger.length - 80))
-    .filter((entry) => entry.tick >= from)
-    .reverse();
+  const entries = latestCashEntries(state, from, state.tick + 1, 80);
   return `${sectionHeader("Finanzen", "Verfolge Geldfluss, Betriebsergebnis und Gründe für entgangene Verkäufe.")}
     <div class="range action-row">${Object.entries({
       today: "Heute",
@@ -576,9 +614,19 @@ export function financeView(state: State, range: FinancialRange): string {
       .join(
         "",
       )}<button class="secondary" data-view="brand">Markenübersicht</button></div>
-    <div class="finance-live">
-    <div class="metrics">${metric("Kontostand", money(state.funds), "coin")}${metric("Umsatz", money(totals.sales), "chart")}${metric("Geldfluss", money(totals.cash), "truck")}${metric("Betriebsergebnis", money(totals.result), "shop")}</div>
-    <div class="two-columns"><article class="panel padded"><h2>Buchungen</h2>${
+    <div class="finance-live metrics" data-finance-live="summary">${metric("Kontostand", money(state.funds), "coin")}${metric("Umsatz", money(totals.sales), "chart")}${metric("Geldfluss", money(totals.cash), "truck")}${metric("Betriebsergebnis", money(totals.result), "shop")}</div>
+    <section class="panel padded" aria-labelledby="finance-articles">
+      <h2 id="finance-articles">Absatz und Gewinn je Artikel</h2>
+      <p>Der Rohertrag ist der Umsatz abzüglich der Einstandskosten der verkauften Ware.</p>
+      <div class="action-row finance-filters">
+        <div><label for="finance-article">Artikel</label><select id="finance-article" data-finance-article><option value="all">Alle Artikel</option>
+          ${BASE_PRODUCTS.map((base) => `<option value="${base}"${filters.article === base ? " selected" : ""}>${CATALOG[base].name}</option>`).join("")}</select></div>
+        <div><label for="finance-quality">Qualität</label><select id="finance-quality" data-finance-quality><option value="all">Alle Qualitätsstufen</option>
+          ${GRADES.map((grade) => `<option value="${grade}"${filters.quality === grade ? " selected" : ""}>${QUALITY[grade].label}</option>`).join("")}</select></div>
+      </div>
+      <div data-finance-live="articles">${financeArticles(state, from, filters)}</div>
+    </section>
+    <div class="two-columns" data-finance-live="history"><article class="panel padded"><h2>Buchungen</h2>${
       entries.length
         ? `<div class="table-wrap ledger"><table><thead><tr><th>Zeit</th><th>Vorgang</th><th>Betrag</th></tr></thead><tbody>${entries
             .map(
@@ -596,7 +644,7 @@ export function financeView(state: State, range: FinancialRange): string {
                 `<div class="loss-row"><span>${name}</span><strong>${state.loss.filter((loss) => loss.tick >= from && CATALOG[loss.product].base === base && loss.reason === reason).length}</strong></div>`,
             )
             .join("")}`,
-      ).join("")}</article></div></div>`;
+      ).join("")}</article></div>`;
 }
 
 export function researchView(state: State): string {
