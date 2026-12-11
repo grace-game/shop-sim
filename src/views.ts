@@ -34,7 +34,7 @@ import type {
   Role,
   State,
 } from "./model.ts";
-import { featuredEvent } from "./calendar.ts";
+import { eventReport, featuredEvent } from "./calendar.ts";
 import {
   inRefillTransit,
   shelfCapacity,
@@ -196,7 +196,7 @@ function eventCard(state: State): string {
   const { event, phase } = featured;
   return `<article class="event-card"><div class="eyebrow">${phase === "ended" ? "LETZTES EREIGNIS" : phase === "running" ? "LÄUFT GERADE" : "NÄCHSTES EREIGNIS"}</div>
     <div class="event-heading"><div class="event-icon">${icon("ball", 21)}</div><div><h3>${safe(event.name)}</h3><p>${dayName(Math.floor(event.start / DAY))}, ${time(event.start)}–${time(event.end)} Uhr</p></div></div>
-    <p>Rund um das Ereignis steigt die Nachfrage nach ${eventProducts(event)}.</p><button class="text-btn" data-view="calendar">Zum Kalender ${icon("arrow", 15)}</button></article>`;
+    <p>Rund um das Ereignis steigt die Nachfrage nach ${eventProducts(event)}.</p></article>`;
 }
 
 function teamCard(state: State): string {
@@ -268,12 +268,13 @@ export function overview(state: State): string {
         ${state.workers.map((worker) => `<div class="worker"><i class="legend ${worker.kind === "ceo" ? "ceo" : "staff"}"></i><div class="person-detail"><strong>${safe(worker.name)}</strong><span>${safe(statusLabel(worker))}</span></div></div>`).join("")}
       </section>
       ${
-        !featured || featured.phase === "ended"
+        !featured
           ? ""
           : `<section class="event-card hud-event">
         <span class="event-icon">${icon("ball", 20)}</span><div>
-        <span class="event-label">${featured.phase === "running" ? "Läuft gerade" : "Nächstes Ereignis"}</span>
-        <h2>${safe(featured.event.name)}</h2><p>${dayName(Math.floor(featured.event.start / DAY)).slice(0, 2)}, ${time(featured.event.start)}–${time(featured.event.end)} · mehr Nachfrage nach ${eventProducts(featured.event)}</p></div></section>`
+        <span class="event-label">${featured.phase === "ended" ? "Beendet" : featured.phase === "running" ? "Läuft gerade" : "Nächstes Ereignis"}</span>
+        <h2>${safe(featured.event.name)}</h2><p>${dayName(Math.floor(featured.event.start / DAY)).slice(0, 2)}, ${time(featured.event.start)}–${time(featured.event.end)} · mehr Nachfrage nach ${eventProducts(featured.event)}</p>
+        ${featured.phase === "ended" ? `<button class="text-btn" data-view="calendar">Zur Auswertung ${icon("arrow", 15)}</button>` : ""}</div></section>`
       }
     </div>`;
 }
@@ -467,9 +468,51 @@ export function planningView(state: State, day: number): string {
     </form></article>`;
 }
 
+function eventResults(state: State): string {
+  const completed = state.events
+    .filter(({ end }) => end <= state.tick)
+    .sort((a, b) => b.end - a.end);
+  if (!completed.length) return "";
+  return `<section class="panel padded" aria-labelledby="event-results"><h2 id="event-results">Ereignisauswertung</h2>
+    ${completed
+      .map((event) => {
+        const firstDay = Math.floor(event.start / DAY);
+        const endDay = Math.floor(event.end / DAY);
+        const end = firstDay === endDay ? time(event.end) : date(event.end);
+        return `<article class="event-result"><h3>${safe(event.name)}</h3><p>Woche ${Math.floor(event.start / WEEK) + 1} · ${date(event.start)} bis ${end}</p>
+        ${eventReport(state, event)
+          .map(
+            ({
+              product,
+              sold,
+              gross,
+              losses: reasons,
+            }) => `<div class="event-result-product">
+          <h4>${CATALOG[product].name}</h4>
+          <div class="loss-row"><span>Verkauft</span><strong>${sold} Stück</strong></div>
+          <div class="loss-row"><span>Rohertrag</span><strong>${money(gross)}</strong></div>
+          <h5>Entgangene Verkäufe</h5>
+          ${
+            reasons.size
+              ? Object.entries(losses)
+                  .filter(([reason]) => reasons.has(reason as LossReason))
+                  .map(
+                    ([reason, name]) =>
+                      `<div class="loss-row"><span>${name}</span><strong>${reasons.get(reason as LossReason)}</strong></div>`,
+                  )
+                  .join("")
+              : "<p>Keine entgangenen Verkäufe.</p>"
+          }
+        </div>`,
+          )
+          .join("")}</article>`;
+      })
+      .join("")}</section>`;
+}
+
 export function calendarView(state: State): string {
   const weekStart = Math.floor(state.tick / WEEK) * 7;
-  return `${sectionHeader("Kalender", "Termine und Nachfrage für die laufende Spielwoche.")}
+  return `${sectionHeader("Kalender", "Termine, Nachfrage und Ergebnisse von Ereignissen.")}
     <article class="panel padded"><div class="card-title"><h2>Woche ${Math.floor(state.tick / WEEK) + 1}</h2></div>
     <div class="week calendar-week">${dayNames
       .map(
@@ -484,6 +527,7 @@ export function calendarView(state: State): string {
       .join("")}</div>`,
       )
       .join("")}</div></article>
+    ${eventResults(state)}
     <div class="calendar-details">${eventCard(state)}<article class="panel padded"><h2>Nachfrageeffekt</h2>${
       state.events.length
         ? state.events

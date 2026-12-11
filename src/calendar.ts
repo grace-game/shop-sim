@@ -1,5 +1,6 @@
+import { entriesBetween } from "./ledger.ts";
 import { CATALOG } from "./model.ts";
-import type { DemandEvent, Product, State } from "./model.ts";
+import type { DemandEvent, LossReason, Product, State } from "./model.ts";
 
 function affects(event: DemandEvent, product: Product): boolean {
   return event.products.includes(CATALOG[product].base);
@@ -68,4 +69,30 @@ export function featuredEvent(
   if (next) return { event: next, phase: "upcoming" };
   const last = byStart.at(-1);
   return last && { event: last, phase: "ended" };
+}
+
+/** Purchases and missed sales in the event window for the product groups it affects. */
+export function eventReport(state: State, event: DemandEvent) {
+  const groups = new Map(
+    event.products.map((product) => [
+      product,
+      { product, sold: 0, gross: 0, losses: new Map<LossReason, number>() },
+    ]),
+  );
+  for (const entry of entriesBetween(state, event.start, event.end)) {
+    if (!entry.product) continue;
+    const group = groups.get(CATALOG[entry.product].base);
+    if (!group) continue;
+    if (entry.kind === "sales") {
+      group.sold += entry.units ?? 0;
+      group.gross += entry.cents;
+    } else if (entry.kind === "cogs") group.gross -= entry.cents;
+  }
+  for (const loss of state.loss) {
+    if (loss.tick < event.start || loss.tick >= event.end) continue;
+    const group = groups.get(CATALOG[loss.product].base);
+    if (group)
+      group.losses.set(loss.reason, (group.losses.get(loss.reason) ?? 0) + 1);
+  }
+  return [...groups.values()];
 }

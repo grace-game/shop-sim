@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { eventReport } from "../src/calendar.ts";
 import { record } from "../src/ledger.ts";
 import {
   createState,
@@ -11,6 +12,7 @@ import {
 import { expectedArrival, order, setCart } from "../src/ordering.ts";
 import { editSchedule, eventStaffing } from "../src/schedule.ts";
 import {
+  calendarView,
   deliveryPreview,
   inventoryView,
   overview,
@@ -109,4 +111,46 @@ test("the HUD distinguishes shelf and refill stock and the assortment shows rece
     inventoryView(state),
     /Standard<\/span><\/span><\/th><td>0<\/td><td>18<\/td><td>0<\/td><td>0<\/td><td>3<\/td>/,
   );
+});
+
+test("the event report totals only affected products during the completed event window", () => {
+  const state = createState();
+  const { start, end } = FOOTBALL_MATCH;
+  state.tick = start - 1;
+  record(state, "sales", 150, "chips", 1);
+  state.tick = start;
+  record(state, "sales", 300, "chips", 2);
+  record(state, "cogs", 140, "chips", 2);
+  record(state, "sales", 100, "chips-green", 1);
+  record(state, "cogs", 50, "chips-green", 1);
+  record(state, "sales", 4500, "sneakers", 1);
+  record(state, "purchase", 1400, "chips", 20);
+  state.loss.push(
+    { tick: start - 1, product: "chips", reason: "soldOut" },
+    { tick: start, product: "chips", reason: "soldOut" },
+    { tick: start + 1, product: "chips-green", reason: "soldOut" },
+    { tick: start + 1, product: "chips", reason: "backroom" },
+    { tick: start + 1, product: "sneakers", reason: "price" },
+    { tick: end, product: "chips", reason: "soldOut" },
+  );
+  state.tick = end - 1;
+  assert.doesNotMatch(calendarView(state), /Ereignisauswertung/);
+  state.tick = end;
+  record(state, "sales", 150, "chips", 1);
+  assert.deepEqual(eventReport(state, FOOTBALL_MATCH), [
+    {
+      product: "chips",
+      sold: 3,
+      gross: 210,
+      losses: new Map([
+        ["soldOut", 2],
+        ["backroom", 1],
+      ]),
+    },
+  ]);
+  assert.match(
+    calendarView(state),
+    /Ereignisauswertung[\s\S]*3 Stück[\s\S]*2,10\s€/,
+  );
+  assert.match(overview(state), /Zur Auswertung/);
 });

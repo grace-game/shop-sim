@@ -808,6 +808,16 @@ input {
   font-variant-numeric: tabular-nums;
   font-size: 0.97rem;
 }
+.event-result {
+  margin-top: 12px;
+}
+.event-result-product {
+  margin-top: 10px;
+}
+.event-result-product h4,
+.event-result-product h5 {
+  margin: 8px 0 2px;
+}
 .two-columns,
 .calendar-details {
   display: grid;
