@@ -571,3 +571,129 @@ for (const name of selected) {
     }
   });
 }
+
+for (const name of selected) {
+  test(`${name}: compare two football test runs without replacing the regular save`, async () => {
+    const browser = await browsers[name].launch();
+    try {
+      const context = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+      });
+      const game = await context.newPage();
+      await game.goto(url);
+      await game
+        .getByRole("button", { name: "Eine Spielstunde vorspulen" })
+        .click();
+      await game.getByRole("button", { name: "Spielmenü" }).click();
+      const testTab = context.waitForEvent("page");
+      await game
+        .getByRole("link", { name: "Fußballspiel-Test öffnen" })
+        .click();
+      const playtest = await testTab;
+      const clock = playtest.locator("#clock");
+      await clock.getByText("Donnerstag · Woche 1").waitFor();
+      assert.equal(await clock.locator("strong").textContent(), "12:00");
+      await playtest
+        .getByRole("button", { name: "Spiel fortsetzen" })
+        .waitFor();
+
+      async function completeEvent() {
+        // Use the ordinary one-hour control to advance the paused game to Saturday at 18:00.
+        await playtest.evaluate(() => {
+          for (let hour = 0; hour < 54; hour++) {
+            document.querySelector('[data-action="hour"]').click();
+          }
+        });
+        await clock.getByText("Samstag · Woche 1").waitFor();
+        assert.equal(await clock.locator("strong").textContent(), "18:00");
+        await playtest
+          .getByRole("button", { name: "Kalender", exact: true })
+          .click();
+        const results = playtest.getByRole("region", {
+          name: "Ereignisauswertung",
+        });
+        await results.getByRole("heading", { name: "Fußballspiel" }).waitFor();
+        return results;
+      }
+
+      const control = await completeEvent();
+      await control.getByText("1 Stück", { exact: true }).waitFor();
+      assert.equal(
+        await control
+          .getByText("Ausverkauft")
+          .locator("..")
+          .locator("strong")
+          .textContent(),
+        "10",
+      );
+      await playtest.keyboard.press("Escape");
+
+      await playtest.getByRole("button", { name: "Spielmenü" }).click();
+      playtest.once("dialog", (dialog) => dialog.accept());
+      await playtest
+        .getByRole("button", { name: "Testspielstand zurücksetzen" })
+        .click();
+      await playtest.getByText("Testspielstand zurückgesetzt.").waitFor();
+      await playtest.reload();
+      await clock.getByText("Donnerstag · Woche 1").waitFor();
+      assert.equal(await clock.locator("strong").textContent(), "12:00");
+
+      await playtest
+        .getByRole("button", { name: "Lager", exact: true })
+        .click();
+      const assortment = playtest.getByRole("dialog", {
+        name: "Lager und Verkaufspreise",
+      });
+      await assortment
+        .getByRole("columnheader", { name: "Verkauft (24 Std.)" })
+        .waitFor();
+      await playtest.keyboard.press("Escape");
+
+      await playtest
+        .getByRole("button", { name: "Einkauf", exact: true })
+        .click();
+      const preview = playtest.locator("#order-arrival");
+      await preview
+        .getByText("Voraussichtliche Ankunft: Freitag, 12:00")
+        .waitFor();
+      await playtest.getByLabel("Kartons Chips Standard").fill("1");
+      await preview.getByText("Fußballspiel · Ankunft vor Beginn").waitFor();
+      await playtest
+        .getByRole("button", { name: "Bestellung auslösen" })
+        .click();
+      await playtest
+        .locator(".delivery")
+        .getByText(/Freitag, 12:00/)
+        .waitFor();
+      await playtest.keyboard.press("Escape");
+
+      await playtest.getByRole("button", { name: "Dienstplan" }).click();
+      await playtest.getByRole("button", { name: /Sa .*Fußballspiel/ }).click();
+      await playtest
+        .getByText(/Kein Personal eingeplant: 14:00–18:00/)
+        .waitFor();
+      await playtest.getByLabel("Schichtende").fill("18:00");
+      await playtest
+        .getByRole("button", { name: "Nur für diese Woche speichern" })
+        .click();
+      await playtest
+        .getByText(/Während der Öffnung ist Personal eingeplant/)
+        .waitFor();
+      await playtest.keyboard.press("Escape");
+
+      const prepared = await completeEvent();
+      await prepared.getByText("6 Stück", { exact: true }).waitFor();
+      await prepared.getByText(/4,80\s*€/).waitFor();
+      assert.equal(
+        await prepared.getByText("Ausverkauft", { exact: true }).count(),
+        0,
+      );
+
+      await game.reload();
+      await game.locator("#clock").getByText("Montag · Woche 1").waitFor();
+      assert.equal(await game.locator("#clock strong").textContent(), "10:00");
+    } finally {
+      await browser.close();
+    }
+  });
+}

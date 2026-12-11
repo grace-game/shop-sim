@@ -29,9 +29,11 @@ export class SavedGame {
   private savedLedger?: Entry[];
   private savedLength = 0;
 
+  constructor(private readonly databaseName = DATABASE) {}
+
   private open(): Promise<IDBDatabase> {
     this.database ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const opening = indexedDB.open(DATABASE, DATABASE_VERSION);
+      const opening = indexedDB.open(this.databaseName, DATABASE_VERSION);
       opening.onupgradeneeded = () => {
         const database = opening.result;
         if (!database.objectStoreNames.contains(STORE))

@@ -21,6 +21,7 @@ import { setPrice } from "./inventory.ts";
 import { fillFromSales, order, orderTotal, setCart } from "./ordering.ts";
 import { beginResearch, fillFromForecast } from "./research.ts";
 import { editSchedule } from "./schedule.ts";
+import { createFootballPlaytest } from "./playtest.ts";
 import { advance } from "./simulation.ts";
 import { requestRefill, setRole } from "./staff.ts";
 import {
@@ -54,7 +55,14 @@ import {
 import type { FinancialRange, View } from "./views.ts";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
-const storage = new SavedGame();
+const footballPlaytest =
+  new URLSearchParams(location.search).get("szenario") === "fussball";
+const storage = new SavedGame(
+  footballPlaytest ? "shop-sim-fussball" : undefined,
+);
+const createStartingState = footballPlaytest
+  ? createFootballPlaytest
+  : createState;
 let state: State;
 let view: View | null = null;
 let radialTarget: RadialTarget | null = null;
@@ -149,7 +157,7 @@ function modalMarkup(): string {
         finance: () => financeView(state, range),
         research: () => researchView(state),
         team: () => teamView(state),
-        settings: () => settingsView(),
+        settings: () => settingsView(footballPlaytest),
       }[view]()
     : "";
 }
@@ -710,18 +718,15 @@ function reportConflict(): void {
 }
 
 async function restart(): Promise<void> {
-  if (
-    restarting ||
-    !window.confirm(
-      "Neues Spiel starten? Der bisherige lokale Spielstand wird dabei ersetzt.",
-    )
-  )
-    return;
+  const question = footballPlaytest
+    ? "Testspielstand auf Donnerstag um 12:00 Uhr zurücksetzen?"
+    : "Neues Spiel starten? Der bisherige lokale Spielstand wird dabei ersetzt.";
+  if (restarting || !window.confirm(question)) return;
   restarting = true;
-  const fresh = createState();
   try {
     await pendingSave;
     if (conflicted) return;
+    const fresh = createStartingState();
     await storage.save(fresh);
     state = fresh;
     closeModal();
@@ -734,12 +739,16 @@ async function restart(): Promise<void> {
     render();
     mountScene();
     document.querySelector("#save-status")!.textContent = "Lokal gespeichert";
-    notify("Neues Spiel gestartet.");
+    notify(
+      footballPlaytest
+        ? "Testspielstand zurückgesetzt."
+        : "Neues Spiel gestartet.",
+    );
   } catch (error) {
     if (error instanceof SaveConflict) reportConflict();
     else
       notify(
-        "Das neue Spiel konnte nicht gespeichert werden. Der bisherige Spielstand wurde beibehalten.",
+        "Der neue Spielstand konnte nicht gespeichert werden. Der bisherige Spielstand wurde beibehalten.",
       );
   } finally {
     restarting = false;
@@ -747,14 +756,15 @@ async function restart(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+  if (footballPlaytest) document.title = "Fußballspiel-Test · Shop Simulator";
   let loadError = false;
   let loaded = false;
   try {
     const snapshot = await storage.load();
     loaded = snapshot !== undefined;
-    state = snapshot ?? createState();
+    state = snapshot ?? createStartingState();
   } catch {
-    state = createState();
+    state = createStartingState();
     allowSave = false;
     loadError = true;
   }
@@ -765,7 +775,7 @@ async function start(): Promise<void> {
       <main id="workspace" class="playfield" tabindex="-1" aria-label="Verkaufsfläche">
         <div class="scene"></div>
         <header class="top-hud">
-          <div class="game-brand"><button type="button" class="game-mark" data-view="brand" aria-haspopup="dialog" aria-label="Marke" title="Marke">${icon("star", 23)}</button><strong>Shop Simulator</strong></div>
+          <div class="game-brand"><button type="button" class="game-mark" data-view="brand" aria-haspopup="dialog" aria-label="Marke" title="Marke">${icon("star", 23)}</button><strong>${footballPlaytest ? "Fußballspiel-Test" : "Shop Simulator"}</strong></div>
           <div id="clock"></div>
           <button type="button" class="icon-btn menu-button" data-view="team" aria-haspopup="dialog" aria-label="Personal" title="Personal">${icon("team", 21)}</button>
           <button type="button" class="icon-btn menu-button" data-view="settings" aria-haspopup="dialog" aria-label="Spielmenü" title="Spielmenü">${icon("settings", 22)}</button>

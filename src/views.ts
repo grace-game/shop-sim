@@ -319,10 +319,17 @@ export function teamView(state: State): string {
   );
 }
 
-export function settingsView(): string {
-  return `${sectionHeader("Spielmenü")}
+export function settingsView(footballPlaytest: boolean): string {
+  const heading = sectionHeader("Spielmenü");
+  if (footballPlaytest)
+    return `${heading}
+      <article class="panel padded"><h2>Fußballspiel-Test</h2><p>Beginne am Donnerstag um 12:00 Uhr. Dieser Test hat einen eigenen lokalen Spielstand.</p>
+      <div class="action-row"><button type="button" class="secondary" data-action="restart">Testspielstand zurücksetzen</button><a class="text-btn" href="?">Zum normalen Spiel ${icon("arrow", 15)}</a></div></article>`;
+  return `${heading}
     <article class="panel padded"><h2>Spielstand</h2><p>Dein Fortschritt wird in diesem Browser gespeichert.</p>
-    <div class="action-row"><button type="button" class="secondary" data-action="restart">Neues Spiel</button></div></article>`;
+    <div class="action-row"><button type="button" class="secondary" data-action="restart">Neues Spiel</button></div></article>
+    <article class="panel padded"><h2>Fußballspiel-Test</h2><p>Bereite dich ab Donnerstag um 12:00 Uhr auf das Fußballspiel am Samstag vor. Der Test öffnet in einem neuen Tab mit einem eigenen lokalen Spielstand.</p>
+    <a class="text-btn" href="?szenario=fussball" target="_blank" rel="noopener">Fußballspiel-Test öffnen ${icon("arrow", 15)}</a></article>`;
 }
 
 export function inventoryView(state: State): string {

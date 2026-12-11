@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { eventReport } from "../src/calendar.ts";
+import { shelfUnits } from "../src/inventory.ts";
 import { record } from "../src/ledger.ts";
 import {
   createState,
@@ -9,7 +10,10 @@ import {
   FOOTBALL_MATCH,
   WEEK,
 } from "../src/model.ts";
+import { readSnapshot } from "../src/migrations.ts";
 import { expectedArrival, order, setCart } from "../src/ordering.ts";
+import { createFootballPlaytest } from "../src/playtest.ts";
+import { advance } from "../src/simulation.ts";
 import { editSchedule, eventStaffing } from "../src/schedule.ts";
 import {
   calendarView,
@@ -153,4 +157,34 @@ test("the event report totals only affected products during the completed event 
     /Ereignisauswertung[\s\S]*3 Stück[\s\S]*2,10\s€/,
   );
   assert.match(overview(state), /Zur Auswertung/);
+});
+
+test("the Thursday test save starts paused and gives a repeatable comparison", () => {
+  const control = createFootballPlaytest();
+  const planned = createFootballPlaytest();
+  assert.deepEqual(planned, control);
+  assert.deepEqual(readSnapshot(structuredClone(planned)), planned);
+  assert.equal(planned.paused, true);
+  assert.equal(planned.tick, 3 * DAY + 720);
+  assert.equal(shelfUnits(planned, "chips"), 10);
+  assert.equal(planned.pendingWages, 3025);
+  assert.deepEqual(planned.deliveries, []);
+
+  setCart(planned, "chips", 1);
+  assert.equal(order(planned), undefined);
+  assert.equal(
+    editSchedule(planned, 5, { ...DEFAULT_HOURS, end: 1080 }, true),
+    undefined,
+  );
+  for (const state of [control, planned]) {
+    state.paused = false;
+    advance(state, FOOTBALL_MATCH.end - state.tick);
+  }
+  const [unprepared] = eventReport(control, FOOTBALL_MATCH);
+  const [prepared] = eventReport(planned, FOOTBALL_MATCH);
+  assert.equal(unprepared.sold, 1);
+  assert.equal(unprepared.losses.get("soldOut"), 10);
+  assert.equal(prepared.sold, 6);
+  assert.equal(prepared.losses.get("soldOut"), undefined);
+  assert.equal(prepared.gross - unprepared.gross, 400);
 });
