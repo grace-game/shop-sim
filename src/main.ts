@@ -37,6 +37,7 @@ import {
   calendarView,
   commandDock,
   dayName,
+  deliveryPreview,
   financeView,
   money,
   inventoryView,
@@ -171,11 +172,18 @@ function clockOnly(): void {
     `${dayName(Math.floor(state.tick / DAY))} · Woche ${Math.floor(state.tick / (DAY * 7)) + 1}`;
 }
 
+function refreshDeliveryPreview(): void {
+  const preview = document.querySelector<HTMLElement>("#order-arrival");
+  const markup = deliveryPreview(state);
+  if (preview && preview.innerHTML !== markup) preview.innerHTML = markup;
+}
+
 function refreshPanel(): void {
   refreshSidebar();
   sceneAnimation?.updateStock(state);
   updateRadial();
   if (!view) return;
+  if (view === "stock") refreshDeliveryPreview();
   const modalContent = dialog().querySelector("#modal-body")!;
   if (view === "finance") {
     const template = document.createElement("template");
@@ -607,6 +615,7 @@ app.addEventListener("input", (event) => {
     document.querySelector("#cart-total")!.textContent = money(
       orderTotal(state),
     );
+    refreshDeliveryPreview();
     dirty = true;
     void save();
   }

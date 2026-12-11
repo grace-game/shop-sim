@@ -43,9 +43,14 @@ import {
   valuedUnits,
 } from "./inventory.ts";
 import { entriesBetween, totalsFor } from "./ledger.ts";
-import { orderTotal, recentSold, soldOutMinutes } from "./ordering.ts";
+import {
+  expectedArrival,
+  orderTotal,
+  recentSold,
+  soldOutMinutes,
+} from "./ordering.ts";
 import { forecast, researched } from "./research.ts";
-import { isOpen, scheduleFor } from "./schedule.ts";
+import { eventStaffing, isOpen, scheduleFor } from "./schedule.ts";
 import { statusLabel } from "./staff.ts";
 
 export const nav = {
@@ -245,8 +250,13 @@ export function overview(state: State): string {
             (sum, id) => sum + shelfCapacity(state, id),
             0,
           );
+          const backroom = variants.reduce(
+            (sum, id) => sum + state.inventory[id].backroom,
+            0,
+          );
           return `<div class="stock-line"><span>${CATALOG[base].name}</span><strong>${units} / ${capacity}</strong>
-          <meter min="0" max="${Math.max(1, capacity)}" value="${units}" aria-label="Regalbestand ${CATALOG[base].name}">${units}</meter></div>`;
+          <meter min="0" max="${Math.max(1, capacity)}" value="${units}" aria-label="Regalbestand ${CATALOG[base].name}">${units}</meter>
+          <small>${backroom} Stück zum Nachfüllen im Lager</small></div>`;
         }).join("")}
       </section>
       <section class="hud-section"><h2>${icon("stock", 16)} Lager</h2>
@@ -326,20 +336,48 @@ export function inventoryView(state: State): string {
     ${
       items.length
         ? `<div class="table-wrap"><table><thead><tr>
-    <th>Artikel</th><th>Regal</th><th>Lager (lose)</th><th>Lager (verpackt)</th><th>Zum Regal unterwegs</th><th>Marktpreis</th><th>Ø Einstand</th><th>Rohertrag / Stück</th><th>Verkaufspreis</th></tr></thead><tbody>
+    <th>Artikel</th><th>Regal</th><th>Lager (lose)</th><th>Lager (verpackt)</th><th>Zum Regal unterwegs</th><th>Verkauft (24 Std.)</th><th>Marktpreis</th><th>Ø Einstand</th><th>Rohertrag / Stück</th><th>Verkaufspreis</th></tr></thead><tbody>
     ${items
       .map(({ product: p, total }) => {
         const stock = state.inventory[p];
         const cost = unitCost(state, p);
         const shelf = shelfUnits(state, p);
         const transit = inRefillTransit(state, p);
-        return `<tr><th scope="row">${productLabel(p)}</th><td>${shelf}</td><td>${stock.backroom}</td><td>${total - shelf - stock.backroom - transit}</td><td>${transit}</td>
+        return `<tr><th scope="row">${productLabel(p)}</th><td>${shelf}</td><td>${stock.backroom}</td><td>${total - shelf - stock.backroom - transit}</td><td>${transit}</td><td>${recentSold(state, p)}</td>
       <td>${money(CATALOG[p].market)}</td><td>${money(cost)}</td><td>${money(stock.price - cost)}</td>
       <td><form class="inline-form" data-price="${p}"><input type="text" inputmode="decimal" name="price" aria-label="Verkaufspreis ${CATALOG[p].name} ${QUALITY[CATALOG[p].grade].label} in Euro" value="${safe((stock.price / 100).toFixed(2).replace(".", ","))}" required><button class="secondary" type="submit">Setzen</button></form></td></tr>`;
       })
       .join("")}</tbody></table></div>`
         : "<p>Derzeit ist keine Ware im Bestand.</p>"
     }</article>`;
+}
+
+export function deliveryPreview(state: State): string {
+  const arrival = expectedArrival(state);
+  const week = Math.floor(arrival / WEEK);
+  const arrivalDate = `${date(arrival)}${week === Math.floor(state.tick / WEEK) ? "" : ` · Woche ${week + 1}`}`;
+  const selected = PRODUCTS.filter((product) => state.cart[product] > 0);
+  const upcoming = state.events
+    .filter(
+      (event) =>
+        event.end > state.tick &&
+        (!selected.length ||
+          selected.some((product) =>
+            event.products.includes(CATALOG[product].base),
+          )),
+    )
+    .sort((a, b) => a.start - b.start);
+  const event = upcoming[0];
+  const timing =
+    event &&
+    (arrival < event.start
+      ? "vor Beginn"
+      : arrival === event.start
+        ? "zum Beginn"
+        : arrival < event.end
+          ? "während des Ereignisses"
+          : "nach Ende");
+  return `<strong>Voraussichtliche Ankunft: ${arrivalDate}</strong>${event ? `<small>${safe(event.name)} · Ankunft ${timing}</small>` : ""}`;
 }
 
 export function stockView(state: State): string {
@@ -356,7 +394,7 @@ export function stockView(state: State): string {
       <span class="cart-quantity"><input id="cartons-${p}" name="${p}" aria-label="Kartons ${CATALOG[p].name} ${QUALITY[CATALOG[p].grade].label}" type="number" inputmode="numeric" min="0" max="999" step="1" value="${state.cart[p]}" required><span>Kartons</span></span></div>`;
     }).join(
       "",
-    )}<div class="cart-footer"><strong id="cart-total">${money(orderTotal(state))}</strong><button class="primary" type="submit">Bestellung auslösen</button></div></form></article>
+    )}<div id="order-arrival">${deliveryPreview(state)}</div><div class="cart-footer"><strong id="cart-total">${money(orderTotal(state))}</strong><button class="primary" type="submit">Bestellung auslösen</button></div></form></article>
     <article class="panel padded"><div class="card-title"><h2>Offene Lieferungen</h2></div>${
       state.deliveries.length
         ? state.deliveries
@@ -375,6 +413,23 @@ const scheduleFields = {
   start: "Schichtbeginn",
   end: "Schichtende",
 } as const;
+
+function eventStaffingNote(
+  state: State,
+  day: number,
+  event: DemandEvent,
+): string {
+  const start = day * DAY;
+  const from = Math.max(0, event.start - start);
+  const to = Math.min(DAY, event.end - start);
+  const staffing = eventStaffing(state, day, event);
+  const coverage = !staffing
+    ? "Keine Ladenöffnung während des Ereignisses."
+    : staffing.gaps.length
+      ? `Kein Personal eingeplant: ${staffing.gaps.map(({ from, to }) => `${clock(from)}–${clock(to)}`).join(", ")}.`
+      : "Während der Öffnung ist Personal eingeplant.";
+  return `<p class="form-help"><strong>${safe(event.name)} · ${clock(from)}–${clock(to)}</strong> · ${coverage}</p>`;
+}
 
 export function planningView(state: State, day: number): string {
   const dayNow = Math.floor(state.tick / DAY);
@@ -396,6 +451,9 @@ export function planningView(state: State, day: number): string {
       })
       .join("")}</div>
     <form data-form="schedule"><h3>${dayName(day)} ${state.exceptions[day] ? "· Wochenausnahme" : ""}</h3>
+    ${eventDays(state, day)
+      .map((event) => eventStaffingNote(state, day, event))
+      .join("")}
     ${day < dayNow ? "<p>Dieser Tag ist schreibgeschützt.</p>" : ""}
     <div class="time-fields">${Object.entries(scheduleFields)
       .map(

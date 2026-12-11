@@ -1,5 +1,5 @@
 import { CLOSED, DAY, DEFAULT_HOURS } from "./model.ts";
-import type { Schedule, State } from "./model.ts";
+import type { DemandEvent, Schedule, State } from "./model.ts";
 
 // Week numbers with a template, newest first. `editSchedule` replaces `state.weeks` instead of
 // changing it, so the sorted keys can be cached per weeks object.
@@ -85,4 +85,25 @@ export function isOpen(state: State): boolean {
   const hours = scheduleFor(state, Math.floor(state.tick / DAY));
   const local = state.tick % DAY;
   return local >= hours.open && local < hours.close;
+}
+
+/** Event hours that overlap opening and the portions without scheduled employees. */
+export function eventStaffing(state: State, day: number, event: DemandEvent) {
+  const hours = scheduleFor(state, day);
+  const dayStart = day * DAY;
+  const from = Math.max(hours.open, event.start - dayStart);
+  const to = Math.min(hours.close, event.end - dayStart);
+  if (from >= to) return;
+
+  if (
+    hours.start === hours.end ||
+    !state.workers.some(({ kind }) => kind === "employee")
+  )
+    return { gaps: [{ from, to }] };
+  return {
+    gaps: [
+      { from, to: Math.min(to, hours.start) },
+      { from: Math.max(from, hours.end), to },
+    ].filter((gap) => gap.from < gap.to),
+  };
 }

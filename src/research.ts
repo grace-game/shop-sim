@@ -3,7 +3,7 @@ import { inRefillTransit, shelfUnits } from "./inventory.ts";
 import { entriesBetween, record } from "./ledger.ts";
 import { DAY, PRODUCTS, RESEARCH_COST, RESEARCH_TIME, WEEK } from "./model.ts";
 import type { Product, State } from "./model.ts";
-import { DELIVERY_TIME, minutesIn } from "./ordering.ts";
+import { expectedArrival, minutesIn } from "./ordering.ts";
 import { scheduleFor } from "./schedule.ts";
 import { cartonCount } from "./stockroom.ts";
 
@@ -33,7 +33,7 @@ export function forecast(state: State, product: Product) {
         sum + (item.units ?? 0) / demandMultiplier(state, product, item.tick),
       0,
     );
-  const arrival = state.tick + DELIVERY_TIME;
+  const arrival = expectedArrival(state);
   const end = arrival + 2 * DAY;
   const rate = sample ? baseSales / sample : 0;
   let eventMinutes = 0;

@@ -5,6 +5,9 @@ import type { Product, State } from "./model.ts";
 import { cartonCount } from "./stockroom.ts";
 
 export const DELIVERY_TIME = DAY;
+export function expectedArrival(state: State): number {
+  return state.tick + DELIVERY_TIME;
+}
 
 export function setCart(
   state: State,
@@ -42,7 +45,7 @@ export function order(state: State): string | undefined {
       product,
       units,
       cost,
-      arrival: state.tick + DELIVERY_TIME,
+      arrival: expectedArrival(state),
       stage: "ordered",
     });
     record(state, "purchase", cost * units, product, units);

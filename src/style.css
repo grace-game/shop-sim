@@ -864,6 +864,15 @@ th small,
 .cart-row input {
   width: 68px;
 }
+#order-arrival {
+  padding: 10px 0 0;
+  color: var(--gold);
+}
+#order-arrival small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+}
 .cart-footer {
   border-bottom: 0;
 }
