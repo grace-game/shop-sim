@@ -1,5 +1,6 @@
 import { checkoutPositions, same } from "./layout.ts";
-import { CATALOG, isProduct, PRODUCTS } from "./model.ts";
+import { shelfSpace } from "./inventory.ts";
+import { isProduct, PRODUCTS } from "./model.ts";
 import type {
   Customer,
   Delivery,
@@ -48,7 +49,7 @@ export function* openJobs(state: State): Generator<Job> {
     for (const shelf of state.furniture)
       if (
         shelf.kind === product &&
-        shelf.units < CATALOG[product].shelfUnits &&
+        shelfSpace(state, shelf) > 0 &&
         approaches(state, shelf, state.layout.backroom, nobodyInTheWay).length >
           0
       )
@@ -221,7 +222,7 @@ function requestedWork(
   if (
     shelf &&
     isProduct(shelf.kind) &&
-    shelf.units < CATALOG[shelf.kind].shelfUnits &&
+    shelfSpace(state, shelf) > 0 &&
     state.inventory[shelf.kind].backroom
   ) {
     if (

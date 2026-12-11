@@ -7,7 +7,12 @@ import {
   willingnessFor,
 } from "./brand.ts";
 import { demandMultiplier, maxDemandMultiplier } from "./calendar.ts";
-import { inRefillTransit, shelfUnits } from "./inventory.ts";
+import {
+  inRefillTransit,
+  pickUp,
+  returnBasket,
+  shelfUnits,
+} from "./inventory.ts";
 import { checkoutPositions, distance, same } from "./layout.ts";
 import { CATALOG, isProduct, PRODUCTS, random } from "./model.ts";
 import type { Customer, LossReason, State } from "./model.ts";
@@ -52,6 +57,7 @@ export function leave(
   customer: Customer,
   reason?: LossReason,
 ): void {
+  returnBasket(state, customer);
   if (reason)
     state.loss.push({
       tick: state.tick,
@@ -164,7 +170,7 @@ export function nextCustomerStep(
       )
         leave(state, customer, "price");
       else {
-        customer.pickedFrom = customer.station;
+        pickUp(customer, station);
         customer.station = undefined;
         customer.stage = customer.needsAdvice ? "advice" : "checkout";
         if (customer.stage === "advice")

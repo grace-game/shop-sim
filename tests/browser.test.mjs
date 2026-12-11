@@ -697,3 +697,99 @@ for (const name of selected) {
     }
   });
 }
+
+for (const name of selected) {
+  test(`${name}: a picked item moves from the shelf display to the customer basket`, async () => {
+    const browser = await browsers[name].launch();
+    try {
+      const page = await browser.newPage({
+        viewport: { width: 1440, height: 900 },
+      });
+      await page.goto(url);
+      await page.getByText("Lokal gespeichert", { exact: true }).waitFor();
+      await page.evaluate(
+        () =>
+          new Promise((resolve, reject) => {
+            const open = indexedDB.open("shop-sim", 2);
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const db = open.result;
+              const transaction = db.transaction("snapshots", "readwrite");
+              const store = transaction.objectStore("snapshots");
+              const snapshot = store.get("current");
+              snapshot.onsuccess = () => {
+                const state = snapshot.result;
+                state.furniture.find(
+                  (fixture) => fixture.kind === "chips",
+                ).units = 1;
+                state.inventory.chips.value = 70;
+                state.workers.find((worker) => worker.id === "ceo").role =
+                  "stock";
+                state.customers.push({
+                  id: state.nextId++,
+                  point: { x: 2, y: 3 },
+                  product: "chips",
+                  budget: 200,
+                  willingness: 200,
+                  needsAdvice: false,
+                  stage: "shopping",
+                  deadline: 1000,
+                });
+                state.exceptions[0] = { open: 0, close: 0, start: 0, end: 0 };
+                store.put(state, "current");
+              };
+              transaction.oncomplete = () => {
+                db.close();
+                resolve();
+              };
+              transaction.onabort = () => {
+                db.close();
+                reject(transaction.error);
+              };
+            };
+          }),
+      );
+      await page.reload();
+      const shelf = page.getByRole("button", {
+        name: "Regal Chips Standard auswählen",
+      });
+      await shelf.waitFor();
+      assert.equal(await shelf.getAttribute("data-units"), "1");
+      await page
+        .getByRole("button", { name: "Eine Spielstunde vorspulen" })
+        .click();
+      assert.equal(await shelf.getAttribute("data-units"), "0");
+
+      await page.getByRole("button", { name: "Lager", exact: true }).click();
+      const assortment = page.getByRole("dialog", {
+        name: "Lager und Verkaufspreise",
+      });
+      const column = await assortment
+        .getByRole("columnheader", { name: "Im Kundenkorb" })
+        .evaluate((node) => node.cellIndex);
+      const chips = assortment.getByRole("row", { name: /Chips Standard/ });
+      await chips.waitFor();
+      assert.equal(
+        await chips.locator("td, th").nth(column).textContent(),
+        "1",
+      );
+      await page.keyboard.press("Escape");
+
+      await page.getByRole("button", { name: "Personal", exact: true }).click();
+      const team = page.getByRole("dialog", { name: "Personal" });
+      await team.getByLabel("Aufgabe für CEO").selectOption("checkout");
+      await page.keyboard.press("Escape");
+      await page
+        .getByRole("button", { name: "Eine Spielstunde vorspulen" })
+        .click();
+      assert.equal(await shelf.getAttribute("data-units"), "0");
+      await page.getByRole("button", { name: "Lager", exact: true }).click();
+      assert.equal(await chips.count(), 0);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Finanzen", exact: true }).click();
+      await page.getByText("Verkauf · Chips").waitFor();
+    } finally {
+      await browser.close();
+    }
+  });
+}

@@ -113,7 +113,7 @@ test("the HUD distinguishes shelf and refill stock and the assortment shows rece
   assert.match(inventoryView(state), /Verkauft \(24 Std\.\)/);
   assert.match(
     inventoryView(state),
-    /Standard<\/span><\/span><\/th><td>0<\/td><td>18<\/td><td>0<\/td><td>0<\/td><td>3<\/td>/,
+    /Standard<\/span><\/span><\/th><td>0<\/td><td>18<\/td><td>0<\/td><td>0<\/td><td>0<\/td><td>3<\/td>/,
   );
 });
 

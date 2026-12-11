@@ -129,7 +129,7 @@ export const GROUP_LABELS: Record<CustomerGroup, string> = {
   tourists: "Touristen",
 };
 
-export const FORMAT_VERSION = 6;
+export const FORMAT_VERSION = 7;
 
 export const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const positive = count.min(1);
@@ -217,6 +217,7 @@ const customer = z.object({
   stage: z.enum(["shopping", "advice", "checkout", "exit"]),
   deadline: count,
   station: point.optional(),
+  // The customer carries one unpaid unit from this shelf.
   pickedFrom: point.optional(),
 });
 
@@ -384,6 +385,10 @@ export const stateSchema = snapshotFields
 export const versionFiveSchema = snapshotFields
   .omit({ pendingWages: true })
   .extend({ version: z.literal(5) });
+
+export const versionSixSchema = snapshotFields.extend({
+  version: z.literal(6),
+});
 
 export type State = z.infer<typeof stateSchema>;
 export type Customer = z.infer<typeof customer>;

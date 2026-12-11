@@ -1,3 +1,4 @@
+import { shelfSpace } from "./inventory.ts";
 import { nextWork } from "./jobs.ts";
 import {
   checkoutPositions,
@@ -6,7 +7,7 @@ import {
   storageDoor,
   throughWall,
 } from "./layout.ts";
-import { CATALOG, isProduct, WAGE_PER_MINUTE, workerById } from "./model.ts";
+import { isProduct, WAGE_PER_MINUTE, workerById } from "./model.ts";
 import type { Point, Role, State, Work, Worker, WorkerId } from "./model.ts";
 import { approaches, move, relocate, type Occupancy } from "./movement.ts";
 import {
@@ -60,8 +61,8 @@ export function requestRefill(
   const shelf = state.furniture.find((item) => same(item, point));
   if (!shelf || !isProduct(shelf.kind))
     return "Dieses Regal ist nicht verfügbar.";
-  if (shelf.units >= CATALOG[shelf.kind].shelfUnits)
-    return "Das Regal ist bereits voll.";
+  if (!shelfSpace(state, shelf))
+    return "Für dieses Regal ist kein Platz zum Nachfüllen frei.";
   if (!state.inventory[shelf.kind].backroom)
     return "Für dieses Regal ist keine Ware im Lager.";
   const taken = state.workers.some(

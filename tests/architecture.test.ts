@@ -95,7 +95,7 @@ test("a format-4 save taken mid-task migrates each task into steps and continues
   legacy.workers.staff.status = "Wartet auf freien Weg";
   const before = 4 + 10 + 20 + 20;
   const state = readSnapshot(legacy);
-  assert.equal(state.version, 6);
+  assert.equal(state.version, 7);
   assert.deepEqual(state.layout.entrance, { x: 8, y: 7 });
   assert.deepEqual(state.events, [FOOTBALL_MATCH]);
   assert.deepEqual(ceo(state).task, {
@@ -200,7 +200,7 @@ test("older task variants migrate to their remaining steps or are released", () 
   assert.equal(ceo(state).task, null);
   assert.equal(staff(state).task, null);
   assert.equal(staff(state).status, "ready");
-  assert.equal(readSnapshot({ ...legacy, workers: legacy.workers }).version, 6);
+  assert.equal(readSnapshot({ ...legacy, workers: legacy.workers }).version, 7);
 });
 
 test("the current format rejects positions outside the layout, duplicate workers and a missing CEO", () => {

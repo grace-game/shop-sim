@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { pickUp } from "./inventory.ts";
+import { same } from "./layout.ts";
 import {
   CATALOG,
   count,
@@ -12,6 +14,7 @@ import {
   productRecord,
   stateSchema,
   versionFiveSchema,
+  versionSixSchema,
 } from "./model.ts";
 import type {
   Product,
@@ -324,15 +327,40 @@ function migrateLegacy(legacy: Legacy): State {
   };
 }
 
+/** Older snapshots recorded the shelf a customer picked from but left its units untouched. */
+function migrateCustomerBaskets(state: State): State {
+  for (const customer of state.customers) {
+    const origin = customer.pickedFrom;
+    if (!origin) continue;
+    customer.pickedFrom = undefined;
+    if (customer.stage !== "advice" && customer.stage !== "checkout") continue;
+    const shelf = state.furniture.find(
+      (item) =>
+        item.kind === customer.product && item.units > 0 && same(item, origin),
+    );
+    if (shelf) pickUp(customer, shelf);
+    else {
+      customer.station = undefined;
+      customer.stage = "shopping";
+    }
+  }
+  return stateSchema.parse(state);
+}
+
 /** Validates a stored snapshot and migrates older formats to the current one. */
 export function readSnapshot(value: unknown): State {
   const { version } = z.object({ version: z.number() }).parse(value);
   if (version === FORMAT_VERSION) return stateSchema.parse(value);
+  if (version === 6)
+    return migrateCustomerBaskets({
+      ...versionSixSchema.parse(value),
+      version: FORMAT_VERSION,
+    });
   if (version === 5)
-    return stateSchema.parse({
+    return migrateCustomerBaskets({
       ...versionFiveSchema.parse(value),
       version: FORMAT_VERSION,
       pendingWages: 0,
     });
-  return stateSchema.parse(migrateLegacy(legacySchema.parse(value)));
+  return migrateCustomerBaskets(migrateLegacy(legacySchema.parse(value)));
 }

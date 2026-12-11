@@ -18,10 +18,12 @@ import {
   rotateFurniture,
 } from "../src/construction.ts";
 import {
+  inCustomerBaskets,
   setPrice,
   shelfCapacity,
   shelfUnits,
   unitCost,
+  valuedUnits,
 } from "../src/inventory.ts";
 import { totalsFor } from "../src/ledger.ts";
 import { readSnapshot } from "../src/migrations.ts";
@@ -483,7 +485,7 @@ test("version 1 restores the old balances and releases tasks that lack a physica
     remaining: 1,
   };
   const migrated = readSnapshot(legacy);
-  assert.equal(migrated.version, 6);
+  assert.equal(migrated.version, 7);
   assert.deepEqual(migrated.inventory.chips, {
     backroom: 0,
     value: 24 * 70,
@@ -753,6 +755,7 @@ test("moving and rotating a stocked shelf keeps its stock, reservations and pric
   const state = createState();
   const shelf = { x: 2, y: 2 };
   const destination = { x: 4, y: 4 };
+  setShelf(state, "chips", 23);
   customer(state, "chips", { stage: "checkout", pickedFrom: shelf });
   staff(state).requestedRefill = shelf;
   ceo(state).task = {
@@ -771,7 +774,7 @@ test("moving and rotating a stocked shelf keeps its stock, reservations and pric
   assert.deepEqual(loaded.furniture[0], {
     ...destination,
     kind: "chips",
-    units: 24,
+    units: 23,
     facing: "west",
   });
   assert.equal(loaded.tick, 540);
@@ -783,7 +786,7 @@ test("moving and rotating a stocked shelf keeps its stock, reservations and pric
   assert.ok(task?.kind === "refill");
   assert.deepEqual(task.shelf, destination);
   assert.notDeepEqual(task.steps[0].at, { x: 2, y: 3 });
-  loaded.customers.length = 0;
+  loaded.customers[0].deadline = loaded.tick + 1;
   loaded.paused = false;
   advance(loaded, 20, nobody);
   assert.equal(shelfUnits(loaded, "chips"), 27);
@@ -871,4 +874,99 @@ test("moving an automatically oriented checkout keeps its working sides", () => 
   assert.equal(state.furniture[3].facing, "south");
   customer(state, "chips", { stage: "checkout", point: { x: 7, y: 3 } });
   assert.match(rotateFurniture(state, 3)!, /läuft gerade/);
+});
+
+test("the last unit leaves the shelf at pickup and can only be sold once", () => {
+  const state = running();
+  setShelf(state, "chips", 1);
+  state.inventory.chips.value = 70;
+  setRole(state, "ceo", "stock");
+  customer(state, "chips", { point: { x: 2, y: 3 } });
+  customer(state, "chips", { point: { x: 3, y: 2 } });
+
+  advance(state, 1, nobody);
+  assert.equal(shelfUnits(state, "chips"), 0);
+  assert.equal(inCustomerBaskets(state, "chips"), 1);
+  assert.equal(valuedUnits(state, "chips"), 1);
+  assert.equal(state.inventory.chips.value, 70);
+  assert.equal(state.funds, 200000);
+  assert.equal(state.ledger.length, 0);
+  assert.equal(state.customers[0].stage, "checkout");
+  assert.equal(state.customers[1].stage, "exit");
+  assert.equal(state.loss[0].reason, "soldOut");
+
+  const loaded = readSnapshot(structuredClone(state));
+  setRole(loaded, "ceo", "checkout");
+  ceo(loaded).point = { x: 5, y: 5 };
+  loaded.customers[0].point = { x: 7, y: 5 };
+  advance(loaded, 10, nobody);
+  assert.equal(shelfUnits(loaded, "chips"), 0);
+  assert.equal(inCustomerBaskets(loaded, "chips"), 0);
+  assert.equal(valuedUnits(loaded, "chips"), 0);
+  assert.equal(loaded.inventory.chips.value, 0);
+  assert.equal(loaded.funds, 200150);
+  assert.deepEqual(
+    loaded.ledger.map(({ kind, cents }) => [kind, cents]),
+    [
+      ["sales", 150],
+      ["cogs", 70],
+    ],
+  );
+});
+
+test("abandoned goods return to the shelf without overflowing a refill or posting a sale", () => {
+  const state = running();
+  setShelf(state, "chips", 30);
+  state.inventory.chips.backroom = 1;
+  state.inventory.chips.value = 31 * CATALOG.chips.cost;
+  setRole(state, "ceo", "stock");
+  customer(state, "chips", { point: { x: 2, y: 3 }, needsAdvice: true });
+  advance(state, 1, nobody);
+  assert.equal(shelfUnits(state, "chips"), 29);
+  assert.equal(inCustomerBaskets(state, "chips"), 1);
+  assert.match(requestRefill(state, "ceo", { x: 2, y: 2 })!, /kein Platz/);
+  assert.equal(ceo(state).task, null);
+  advance(state, 22, nobody);
+  assert.equal(shelfUnits(state, "chips"), 30);
+  assert.equal(inCustomerBaskets(state, "chips"), 0);
+  assert.equal(state.inventory.chips.backroom, 1);
+  assert.equal(state.inventory.chips.value, 31 * CATALOG.chips.cost);
+  assert.equal(state.ledger.length, 0);
+  assert.equal(state.loss[0].reason, "advice");
+});
+
+test("if a price changes before payment, the rejected unit goes back to stock", () => {
+  const state = running();
+  customer(state, "chips", { point: { x: 2, y: 3 }, willingness: 150 });
+  advance(state, 1, nobody);
+  const shopper = state.customers[0];
+  assert.ok(shopper.pickedFrom);
+  setPrice(state, "chips", 151);
+  ceo(state).point = { x: 5, y: 5 };
+  shopper.point = { x: 7, y: 5 };
+  advance(state, 10, nobody);
+  assert.equal(state.loss[0].reason, "price");
+  assert.equal(state.ledger.length, 0);
+  assert.equal(shelfUnits(state, "chips"), 24);
+  assert.equal(inCustomerBaskets(state, "chips"), 0);
+});
+
+test("loading version 6 moves unpaid selections off the shelf exactly once", () => {
+  const state = createState();
+  const origin = { x: 2, y: 2 };
+  setShelf(state, "chips", 1);
+  state.inventory.chips.value = CATALOG.chips.cost;
+  customer(state, "chips", { stage: "checkout", pickedFrom: origin });
+  customer(state, "chips", { stage: "advice", pickedFrom: origin });
+  customer(state, "chips", { stage: "exit", pickedFrom: origin });
+  const loaded = readSnapshot({ ...state, version: 6 });
+  const reloaded = readSnapshot(structuredClone(loaded));
+  assert.deepEqual(loaded, reloaded);
+  assert.equal(loaded.version, 7);
+  assert.equal(shelfUnits(loaded, "chips"), 0);
+  assert.equal(inCustomerBaskets(loaded, "chips"), 1);
+  assert.equal(valuedUnits(loaded, "chips"), 1);
+  assert.equal(loaded.customers[1].stage, "shopping");
+  assert.equal(loaded.customers[2].stage, "exit");
+  assert.equal(loaded.customers[2].pickedFrom, undefined);
 });

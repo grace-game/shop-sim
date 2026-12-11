@@ -36,6 +36,7 @@ import type {
 } from "./model.ts";
 import { eventReport, featuredEvent } from "./calendar.ts";
 import {
+  inCustomerBaskets,
   inRefillTransit,
   shelfCapacity,
   shelfUnits,
@@ -344,14 +345,15 @@ export function inventoryView(state: State): string {
     ${
       items.length
         ? `<div class="table-wrap"><table><thead><tr>
-    <th>Artikel</th><th>Regal</th><th>Lager (lose)</th><th>Lager (verpackt)</th><th>Zum Regal unterwegs</th><th>Verkauft (24 Std.)</th><th>Marktpreis</th><th>Ø Einstand</th><th>Rohertrag / Stück</th><th>Verkaufspreis</th></tr></thead><tbody>
+    <th>Artikel</th><th>Regal</th><th>Lager (lose)</th><th>Lager (verpackt)</th><th>Zum Regal unterwegs</th><th>Im Kundenkorb</th><th>Verkauft (24 Std.)</th><th>Marktpreis</th><th>Ø Einstand</th><th>Rohertrag / Stück</th><th>Verkaufspreis</th></tr></thead><tbody>
     ${items
       .map(({ product: p, total }) => {
         const stock = state.inventory[p];
         const cost = unitCost(state, p);
         const shelf = shelfUnits(state, p);
         const transit = inRefillTransit(state, p);
-        return `<tr><th scope="row">${productLabel(p)}</th><td>${shelf}</td><td>${stock.backroom}</td><td>${total - shelf - stock.backroom - transit}</td><td>${transit}</td><td>${recentSold(state, p)}</td>
+        const baskets = inCustomerBaskets(state, p);
+        return `<tr><th scope="row">${productLabel(p)}</th><td>${shelf}</td><td>${stock.backroom}</td><td>${total - shelf - stock.backroom - transit - baskets}</td><td>${transit}</td><td>${baskets}</td><td>${recentSold(state, p)}</td>
       <td>${money(CATALOG[p].market)}</td><td>${money(cost)}</td><td>${money(stock.price - cost)}</td>
       <td><form class="inline-form" data-price="${p}"><input type="text" inputmode="decimal" name="price" aria-label="Verkaufspreis ${CATALOG[p].name} ${QUALITY[CATALOG[p].grade].label} in Euro" value="${safe((stock.price / 100).toFixed(2).replace(".", ","))}" required><button class="secondary" type="submit">Setzen</button></form></td></tr>`;
       })

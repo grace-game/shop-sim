@@ -1,6 +1,6 @@
 import { willingnessFor, strengthenBrand } from "./brand.ts";
 import { leave, missingStockReason, SERVICE_PATIENCE } from "./customers.ts";
-import { unitCost } from "./inventory.ts";
+import { pickUp, shelfSpace, unitCost } from "./inventory.ts";
 import {
   checkoutPositions,
   distance,
@@ -110,7 +110,7 @@ function refillStep(
   if (!shelf) return "done";
   const amount = Math.min(
     stock.backroom,
-    CATALOG[task.product].shelfUnits - shelf.units,
+    shelfSpace(state, shelf),
     CATALOG[task.product].transportUnits,
   );
   const backroom = state.layout.backroom;
@@ -165,20 +165,24 @@ function serviceStep(
   )
     return "done";
   const stock = state.inventory[customer.product];
-  const shelf = state.furniture.find(
-    (item) =>
-      item.kind === customer.product &&
-      item.units > 0 &&
-      (!customer.pickedFrom || same(item, customer.pickedFrom)),
-  );
-  if (!shelf) leave(state, customer, missingStockReason(state, customer));
-  else if (stock.price > willingnessFor(state, customer))
+  // Legacy customers without a recorded pickup may still collect at checkout.
+  if (!customer.pickedFrom) {
+    const shelf = state.furniture.find(
+      (item) => item.kind === customer.product && item.units > 0,
+    );
+    if (!shelf) {
+      leave(state, customer, missingStockReason(state, customer));
+      return "done";
+    }
+    pickUp(customer, shelf);
+  }
+  if (stock.price > willingnessFor(state, customer))
     leave(state, customer, "price");
   else {
-    // The sale, its cost of goods and the stock change form one booking.
+    // The unpaid unit still counts toward the average cost until the sale.
     const cogs = unitCost(state, customer.product);
     stock.value -= cogs;
-    shelf.units--;
+    customer.pickedFrom = undefined;
     record(state, "sales", stock.price, customer.product, 1, customer.segment);
     record(state, "cogs", cogs, customer.product, 1, customer.segment);
     strengthenBrand(state, customer);
