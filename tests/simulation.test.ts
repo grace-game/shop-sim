@@ -10,9 +10,13 @@ import {
   WEEK,
 } from "../src/model.ts";
 import type { Customer, Product, State } from "../src/model.ts";
-import { path } from "../src/layout.ts";
+import { checkoutPositions, path } from "../src/layout.ts";
 import { demandMultiplier } from "../src/calendar.ts";
-import { placeFurniture } from "../src/construction.ts";
+import {
+  moveFurniture,
+  placeFurniture,
+  rotateFurniture,
+} from "../src/construction.ts";
 import {
   setPrice,
   shelfCapacity,
@@ -309,9 +313,26 @@ test("pause allows construction without advancing; closing serves existing custo
   });
   assert.equal(admitted, 0);
   assert.equal(isOpen(state), false);
-  assert.equal(state.funds - initialFunds, 50);
-  assert.equal(totalsFor(state, 1080, 1084).wages, 100);
+  assert.equal(state.funds - initialFunds, 150);
+  assert.equal(totalsFor(state, 1080, 1084).wages, 0);
   assert.equal(state.customers[0].stage, "exit");
+  assert.equal(state.pendingWages, 100);
+
+  const loaded = readSnapshot(structuredClone(state));
+  advance(loaded, DAY - loaded.tick - 1, nobody);
+  assert.equal(loaded.funds, initialFunds + 150);
+  assert.equal(loaded.ledger.filter(({ kind }) => kind === "wages").length, 0);
+  advance(loaded, 1, nobody);
+  assert.equal(loaded.funds, initialFunds + 50);
+  assert.equal(loaded.pendingWages, 0);
+  assert.deepEqual(
+    loaded.ledger
+      .filter(({ kind }) => kind === "wages")
+      .map(({ tick, cents }) => ({ tick, cents })),
+    [{ tick: DAY, cents: 100 }],
+  );
+  advance(loaded, 1, nobody);
+  assert.equal(loaded.funds, initialFunds + 50);
 });
 
 test("price, shelf availability and advice produce distinct reasons for missed sales", () => {
@@ -364,7 +385,7 @@ test("persisting midway through a working day preserves seeded future simulation
   advance(state, 227);
   const loaded = readSnapshot(structuredClone(state));
   assert.deepEqual(loaded, state);
-  assert.throws(() => readSnapshot({ ...state, version: 6 }));
+  assert.throws(() => readSnapshot({ ...state, version: 999 }));
   assert.throws(() => readSnapshot({ ...state, funds: "unknown" }));
   advance(state, 787);
   advance(loaded, 787);
@@ -462,7 +483,7 @@ test("version 1 restores the old balances and releases tasks that lack a physica
     remaining: 1,
   };
   const migrated = readSnapshot(legacy);
-  assert.equal(migrated.version, 5);
+  assert.equal(migrated.version, 6);
   assert.deepEqual(migrated.inventory.chips, {
     backroom: 0,
     value: 24 * 70,
@@ -708,4 +729,146 @@ test("advice happens on the customer's spot and an available adviser walks to it
   }
   assert.equal(shopper.stage, "checkout");
   assert.deepEqual(ceo(state).point, target);
+});
+
+test("version 5 preserves wages already paid and the existing checkout", () => {
+  const snapshot = {
+    ...createState(),
+    version: 5,
+    tick: DAY - 1,
+    paused: false,
+    funds: 199975,
+    ledger: [{ tick: 600, kind: "wages", cents: 25 }],
+  };
+  Reflect.deleteProperty(snapshot, "pendingWages");
+  const state = readSnapshot(snapshot);
+  assert.equal(state.pendingWages, 0);
+  assert.deepEqual(state.furniture, snapshot.furniture);
+  advance(state, 1, nobody);
+  assert.equal(state.funds, snapshot.funds);
+  assert.deepEqual(state.ledger, snapshot.ledger);
+});
+
+test("moving and rotating a stocked shelf keeps its stock, reservations and price", () => {
+  const state = createState();
+  const shelf = { x: 2, y: 2 };
+  const destination = { x: 4, y: 4 };
+  customer(state, "chips", { stage: "checkout", pickedFrom: shelf });
+  staff(state).requestedRefill = shelf;
+  ceo(state).task = {
+    kind: "refill",
+    product: "chips",
+    shelf,
+    carried: 3,
+    steps: [{ at: { x: 2, y: 3 }, minutes: 1, action: "fillShelf" }],
+  };
+  state.inventory.chips.value += 3 * CATALOG.chips.cost;
+  assert.match(moveFurniture(state, 0, { x: 5, y: 2 })!, /belegt/);
+  assert.deepEqual(state.customers[0].pickedFrom, shelf);
+  assert.equal(rotateFurniture(state, 0), undefined);
+  assert.equal(moveFurniture(state, 0, destination), undefined);
+  const loaded = readSnapshot(structuredClone(state));
+  assert.deepEqual(loaded.furniture[0], {
+    ...destination,
+    kind: "chips",
+    units: 24,
+    facing: "west",
+  });
+  assert.equal(loaded.tick, 540);
+  assert.equal(loaded.funds, 200000);
+  assert.equal(loaded.inventory.chips.price, 150);
+  assert.deepEqual(loaded.customers[0].pickedFrom, destination);
+  assert.deepEqual(staff(loaded).requestedRefill, destination);
+  const task = ceo(loaded).task;
+  assert.ok(task?.kind === "refill");
+  assert.deepEqual(task.shelf, destination);
+  assert.notDeepEqual(task.steps[0].at, { x: 2, y: 3 });
+  loaded.customers.length = 0;
+  loaded.paused = false;
+  advance(loaded, 20, nobody);
+  assert.equal(shelfUnits(loaded, "chips"), 27);
+  assert.equal(unitCost(loaded, "chips"), CATALOG.chips.cost);
+});
+
+test("rotating a checkout updates both service spots and keeps reserved stations clear", () => {
+  const state = createState();
+  const index = 2;
+  const station = { x: 6, y: 5 };
+  customer(state, "chips", { stage: "checkout", station });
+  assert.match(rotateFurniture(state, index)!, /läuft gerade/);
+  assert.match(moveFurniture(state, index, { x: 6, y: 3 })!, /läuft gerade/);
+  state.customers.length = 0;
+  assert.equal(rotateFurniture(state, index), undefined);
+  assert.deepEqual(checkoutPositions(state.layout, station, state.furniture), {
+    customer: { x: 6, y: 6 },
+    staff: { x: 6, y: 4 },
+  });
+  assert.match(placeFurniture(state, "chips", { x: 6, y: 4 })!, /Kassenplatz/);
+  assert.match(
+    moveFurniture(state, index, { x: 6, y: 0 })!,
+    /gegenüberliegende/,
+  );
+  assert.equal(moveFurniture(state, index, { x: 7, y: 2 }), undefined);
+  assert.deepEqual(
+    checkoutPositions(state.layout, { x: 7, y: 2 }, state.furniture),
+    {
+      customer: { x: 7, y: 3 },
+      staff: { x: 7, y: 1 },
+    },
+  );
+  state.paused = false;
+  assert.match(rotateFurniture(state, index)!, /Spieluhr/);
+  assert.match(moveFurniture(state, index, station)!, /Spieluhr/);
+});
+
+test("furniture edits respect missing fixtures, blocked checkout sides and other counters", () => {
+  const state = createState();
+  assert.match(
+    moveFurniture(state, 20, { x: 4, y: 4 })!,
+    /nicht mehr vorhanden/,
+  );
+  assert.match(rotateFurniture(state, 20)!, /nicht mehr vorhanden/);
+
+  const station = { x: 6, y: 5 };
+  assert.equal(moveFurniture(state, 2, station), undefined);
+  assert.equal(placeFurniture(state, "chips", { x: 6, y: 4 }), undefined);
+  assert.match(rotateFurniture(state, 2)!, /gegenüberliegende/);
+  assert.equal(moveFurniture(state, 3, { x: 3, y: 5 }), undefined);
+  assert.equal(placeFurniture(state, "checkout", { x: 7, y: 4 }), undefined);
+  assert.match(rotateFurniture(state, 2)!, /gegenüberliegende/);
+  assert.equal(moveFurniture(state, 4, { x: 7, y: 2 }), undefined);
+  assert.equal(rotateFurniture(state, 2), undefined);
+  assert.equal(rotateFurniture(state, 2), undefined);
+  assert.equal(state.furniture[2].facing, "west");
+});
+
+test("moving a shelf redirects a shopper and a refill that has not picked up stock yet", () => {
+  const state = createState();
+  const shelf = { x: 2, y: 2 };
+  customer(state, "chips", { station: shelf });
+  ceo(state).task = {
+    kind: "refill",
+    product: "chips",
+    shelf,
+    carried: 0,
+    steps: [
+      { at: { ...state.layout.backroom }, minutes: 1, action: "takeGoods" },
+    ],
+  };
+  const destination = { x: 3, y: 2 };
+  assert.equal(moveFurniture(state, 0, destination), undefined);
+  assert.deepEqual(state.customers[0].station, destination);
+  const task = ceo(state).task;
+  assert.ok(task?.kind === "refill");
+  assert.deepEqual(task.shelf, destination);
+  assert.deepEqual(task.steps[0].at, state.layout.backroom);
+});
+
+test("moving an automatically oriented checkout keeps its working sides", () => {
+  const state = createState();
+  assert.equal(placeFurniture(state, "checkout", { x: 9, y: 2 }), undefined);
+  assert.equal(moveFurniture(state, 3, { x: 7, y: 2 }), undefined);
+  assert.equal(state.furniture[3].facing, "south");
+  customer(state, "chips", { stage: "checkout", point: { x: 7, y: 3 } });
+  assert.match(rotateFurniture(state, 3)!, /läuft gerade/);
 });

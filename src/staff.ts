@@ -6,7 +6,6 @@ import {
   storageDoor,
   throughWall,
 } from "./layout.ts";
-import { record } from "./ledger.ts";
 import { CATALOG, isProduct, WAGE_PER_MINUTE, workerById } from "./model.ts";
 import type { Point, Role, State, Work, Worker, WorkerId } from "./model.ts";
 import { approaches, move, relocate, type Occupancy } from "./movement.ts";
@@ -174,7 +173,7 @@ export function workerTurn(
       nextWork(state, worker, !active || finishing, occupancy) ?? null;
   const task = worker.task;
   if (worker.kind === "employee" && (active || task))
-    record(state, "wages", WAGE_PER_MINUTE);
+    state.pendingWages += WAGE_PER_MINUTE;
   worker.status = task ? "working" : active ? "ready" : "offDuty";
   occupancy.place(worker, onDuty(worker));
   if (state.tick % worker.speed || moved.has(worker)) return;

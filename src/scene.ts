@@ -6,7 +6,14 @@ import {
 } from "./stockroom.ts";
 import { CATALOG, isProduct, QUALITY } from "./model.ts";
 import { checkoutPositions, same, storageDoor } from "./layout.ts";
-import type { Fixture, Layout, Point, Product, State } from "./model.ts";
+import type {
+  Fixture,
+  Furniture,
+  Layout,
+  Point,
+  Product,
+  State,
+} from "./model.ts";
 import { actorFrame, type Actors } from "./motion.ts";
 import type { Payment } from "./simulation.ts";
 
@@ -90,7 +97,7 @@ const merchandise = {
 
 function shelfSign(x: number, y: number, product: Product): string {
   const item = CATALOG[product];
-  const [left, baseline] = project(x + 0.46, y + 0.29, 42);
+  const [left, baseline] = project(x, y, 42);
   const color = QUALITY[item.grade].color;
   return `<g transform="translate(${left} ${baseline})">
     <path d="M-9 -5v7m18-7v7" stroke="#73563e" stroke-width="2.1"/>
@@ -100,12 +107,10 @@ function shelfSign(x: number, y: number, product: Product): string {
 }
 
 function fixture(
-  item: Point & { kind: Fixture },
+  item: Furniture,
   available: number,
   places?: ReturnType<typeof checkoutPositions>,
 ): string {
-  const x = item.x + 0.06;
-  const y = item.y + 0.12;
   if (item.kind === "checkout") {
     const staff = places?.staff;
     const acrossX = staff ? staff.x !== item.x : true;
@@ -155,10 +160,37 @@ function fixture(
       ])
     );
   }
+  const x = 0.06;
+  const y = 0.12;
+  const turn = (left: number, top: number, width: number, depth: number) => {
+    switch (item.facing) {
+      case "west":
+        return [1 - top - depth, left, depth, width];
+      case "north":
+        return [1 - left - width, 1 - top - depth, width, depth];
+      case "east":
+        return [top, 1 - left - width, depth, width];
+      default:
+        return [left, top, width, depth];
+    }
+  };
+  const piece = (
+    left: number,
+    top: number,
+    width: number,
+    depth: number,
+    height: number,
+    base: number,
+    colors: readonly [string, string, string],
+  ) => {
+    const [tx, ty, w, h] = turn(left, top, width, depth);
+    return box(item.x + tx, item.y + ty, w, h, height, base, colors);
+  };
+  const [signX, signY] = turn(x + 0.46, y + 0.29, 0, 0);
   if (item.kind === "advice")
     return (
-      box(x, y, 0.8, 0.7, 12, 0, wood) +
-      box(x + 0.04, y + 0.05, 0.72, 0.55, 17, 12, [
+      piece(x, y, 0.8, 0.7, 12, 0, wood) +
+      piece(x + 0.04, y + 0.05, 0.72, 0.55, 17, 12, [
         "#c5a18e",
         "#a88573",
         "#856c60",
@@ -166,15 +198,17 @@ function fixture(
     );
   const itemType = CATALOG[item.kind];
   const levels = [2, 15, 29];
+  const back = piece(x, y, 0.89, 0.15, 42, 0, wood);
+  const facesAway = item.facing === "west" || item.facing === "north";
   return (
-    box(x, y, 0.89, 0.15, 42, 0, wood) +
+    (facesAway ? "" : back) +
     levels
       .map((level, index) => {
-        const shelf = box(x, y, 0.89, 0.72, level + 2, level - 1, wood);
+        const shelf = piece(x, y, 0.89, 0.72, level + 2, level - 1, wood);
         const products = Array.from(
           { length: Math.max(0, Math.min(3, available - index * 3)) },
           (_, i) =>
-            box(
+            piece(
               x + 0.07 + i * 0.27,
               y + 0.32,
               0.18,
@@ -187,12 +221,13 @@ function fixture(
         return shelf + products.join("");
       })
       .join("") +
-    box(x, y, 0.89, 0.72, 43, 41, [
+    (facesAway ? back : "") +
+    piece(x, y, 0.89, 0.72, 43, 41, [
       QUALITY[itemType.grade].color,
       wood[1],
       wood[2],
     ]) +
-    shelfSign(x, y, item.kind)
+    shelfSign(item.x + signX, item.y + signY, item.kind)
   );
 }
 
@@ -507,15 +542,19 @@ function storagePartition(layout: Layout, door: number): string {
   }).join("");
 }
 
-export function drawScene(state: State, build: Fixture | null): string {
+export function drawScene(
+  state: State,
+  build: Fixture | null,
+  moving: number | null = null,
+): string {
+  const selectingTile = build !== null || moving !== null;
   const layout = state.layout;
   const { width, height, entrance, dock, backroom } = layout;
   const door = storageDoor(layout, state.furniture);
-  const counters = state.furniture
-    .filter((item) => item.kind === "checkout")
-    .map((item) => checkoutPositions(layout, item, state.furniture, door));
-  const serviceTiles = counters.flatMap((places) =>
-    places ? [places.customer, places.staff] : [],
+  const counters = state.furniture.map((item) =>
+    item.kind === "checkout"
+      ? checkoutPositions(layout, item, state.furniture, door)
+      : undefined,
   );
   let deck = "";
   for (let y = 0; y < height; y++) {
@@ -535,11 +574,16 @@ export function drawScene(state: State, build: Fixture | null): string {
   const furniture = state.furniture
     .map((item, index) => {
       const units = item.units;
-      const target =
-        !build && isProduct(item.kind)
-          ? `data-shelf-target="${index}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Regal ${CATALOG[item.kind].name} ${QUALITY[CATALOG[item.kind].grade].label} auswählen"`
-          : "";
-      return `<g ${target} data-fixture-index="${index}" data-units="${units}" data-depth="${item.x + item.y + 1.15}">${fixture(item, units, item.kind === "checkout" ? checkoutPositions(layout, item, state.furniture, door) : undefined)}</g>`;
+      const label = isProduct(item.kind)
+        ? `Regal ${CATALOG[item.kind].name} ${QUALITY[CATALOG[item.kind].grade].label}`
+        : item.kind === "checkout"
+          ? "Kasse"
+          : "Beratungsplatz";
+      const shelf = isProduct(item.kind) ? `data-shelf-target="${index}"` : "";
+      const target = selectingTile
+        ? ""
+        : `${shelf} data-fixture-target="${index}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${label} auswählen"`;
+      return `<g ${target} data-fixture-index="${index}" data-units="${units}" data-depth="${item.x + item.y + 1.15}">${fixture(item, units, counters[index])}</g>`;
     })
     .join("");
   const [entranceX, entranceY] = project(entrance.x + 0.5, entrance.y + 1.65);
@@ -562,15 +606,22 @@ export function drawScene(state: State, build: Fixture | null): string {
     .join("");
   const threshold = tile(0.87, door + 0.08, "#c8a572", "", 0.3, 0.26, 0.84);
   let hitbox = "";
-  if (build) {
+  if (selectingTile) {
+    const blocked = [
+      ...state.furniture.filter((_, index) => index !== moving),
+      ...counters.flatMap((places, index) =>
+        places && index !== moving ? [places.customer, places.staff] : [],
+      ),
+      dock,
+      backroom,
+      entrance,
+    ];
     for (let y = 0; y < height; y++)
       for (let x = 0; x < width; x++) {
         if (
           x === 0 ||
           (x === 1 && y === door) ||
-          [...state.furniture, dock, backroom, entrance, ...serviceTiles].some(
-            (point) => same(point, { x, y }),
-          )
+          blocked.some((point) => same(point, { x, y }))
         )
           continue;
         const points = [
@@ -581,10 +632,10 @@ export function drawScene(state: State, build: Fixture | null): string {
         ]
           .map(([tx, ty]) => project(tx, ty).join(","))
           .join(" ");
-        hitbox += `<polygon points="${points}" class="build-tile" role="button" tabindex="0" data-tile="${x},${y}" aria-label="Baufeld ${x + 1}, ${y + 1}"/>`;
+        hitbox += `<polygon points="${points}" class="build-tile" role="button" tabindex="0" data-tile="${x},${y}" aria-label="${moving === null ? "Baufeld" : "Zielfeld"} ${x + 1}, ${y + 1}"/>`;
       }
   }
-  return `<svg viewBox="119 14 669 416" class="scene-svg" role="group" ${build ? "data-build-mode" : ""} aria-label="Isometrische Ansicht der Filiale">
+  return `<svg viewBox="119 14 669 416" class="scene-svg" role="group" ${selectingTile ? "data-build-mode" : ""} aria-label="Isometrische Ansicht der Filiale">
     <defs>
       <filter id="floor-shadow" x="0%" y="-30%" width="110%" height="160%"><feDropShadow dx="0" dy="13" stdDeviation="11" flood-color="#090e17" flood-opacity=".54"/></filter>
     </defs>

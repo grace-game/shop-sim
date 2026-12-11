@@ -11,6 +11,7 @@ import {
   PRODUCTS,
   productRecord,
   stateSchema,
+  versionFiveSchema,
 } from "./model.ts";
 import type {
   Product,
@@ -296,6 +297,7 @@ function migrateLegacy(legacy: Legacy): State {
     nextId: legacy.nextId,
     paused: legacy.paused,
     funds: legacy.funds,
+    pendingWages: 0,
     layout: structuredClone(DEFAULT_LAYOUT),
     inventory,
     furniture: legacy.furniture.map((item) => ({
@@ -326,5 +328,11 @@ function migrateLegacy(legacy: Legacy): State {
 export function readSnapshot(value: unknown): State {
   const { version } = z.object({ version: z.number() }).parse(value);
   if (version === FORMAT_VERSION) return stateSchema.parse(value);
+  if (version === 5)
+    return stateSchema.parse({
+      ...versionFiveSchema.parse(value),
+      version: FORMAT_VERSION,
+      pendingWages: 0,
+    });
   return stateSchema.parse(migrateLegacy(legacySchema.parse(value)));
 }

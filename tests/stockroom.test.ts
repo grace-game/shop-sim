@@ -3,6 +3,7 @@ import test from "node:test";
 import { CATALOG, createState } from "../src/model.ts";
 import { shelfUnits } from "../src/inventory.ts";
 import { readSnapshot } from "../src/migrations.ts";
+import { inventoryView, stockView } from "../src/views.ts";
 import { advance } from "../src/simulation.ts";
 import { requestRefill, setRole } from "../src/staff.ts";
 import { ceo, legacySnapshot, setShelf } from "./helpers.ts";
@@ -159,4 +160,40 @@ test("saved starter carts migrate from pieces to cartons without charging or rew
   assert.equal(restored.cart.sneakers, 1);
   assert.equal(restored.funds, legacy.funds);
   assert.equal(restored.deliveries[0].units, 12);
+});
+
+test("assortment includes store stock from unpacked cartons, shelves, and refills", () => {
+  const state = createState();
+  const price = "Verkaufspreis Sneaker Premium in Euro";
+  const delivery = {
+    id: 1,
+    product: "sneakers-red",
+    units: 8,
+    cost: CATALOG["sneakers-red"].cost,
+    arrival: state.tick + 60,
+    stage: "ordered",
+  } as const;
+  state.deliveries.push(delivery);
+  const carton = state.deliveries[0];
+  assert.match(stockView(state), /Kartons Sneaker Premium/);
+  assert.doesNotMatch(inventoryView(state), new RegExp(price));
+  carton.stage = "dock";
+  assert.doesNotMatch(inventoryView(state), new RegExp(price));
+  carton.stage = "packed";
+  assert.match(inventoryView(state), new RegExp(price));
+  state.deliveries.length = 0;
+  state.inventory["sneakers-red"].backroom = carton.units;
+  assert.match(inventoryView(state), new RegExp(price));
+  state.inventory["sneakers-red"].backroom = 0;
+  ceo(state).task = {
+    kind: "refill",
+    product: "sneakers-red",
+    shelf: { x: 2, y: 2 },
+    carried: carton.units,
+    steps: [{ at: { x: 2, y: 1 }, minutes: 1, action: "fillShelf" }],
+  };
+  assert.match(inventoryView(state), new RegExp(price));
+  ceo(state).task = null;
+  assert.doesNotMatch(inventoryView(state), new RegExp(price));
+  assert.match(inventoryView(state), /Verkaufspreis Sneaker Standard in Euro/);
 });

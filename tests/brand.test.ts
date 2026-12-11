@@ -204,7 +204,7 @@ test("pre-quality saves move existing stock, orders and shelves into the blue st
     }),
   );
   const restored = readSnapshot({ ...saved, ...savedFields });
-  assert.equal(restored.version, 5);
+  assert.equal(restored.version, 6);
   assert.deepEqual(restored.inventory.chips, {
     backroom: 0,
     value: 24 * 70,

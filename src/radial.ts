@@ -10,7 +10,7 @@ import {
 } from "./model.ts";
 import { statusLabel } from "./staff.ts";
 
-export type RadialTarget = { worker: WorkerId } | { shelf: number };
+export type RadialTarget = { worker: WorkerId } | { fixture: number };
 
 const roles: { role: Role; label: string; icon: Icon }[] = [
   { role: "auto", label: "Automatisch", icon: "settings" },
@@ -32,8 +32,14 @@ export function radialDetails(state: State, target: RadialTarget) {
       detail: worker.requestedRefill ? "Nachfüllen vorgemerkt" : "",
     };
   }
-  const shelf = state.furniture[target.shelf];
-  if (!shelf || !isProduct(shelf.kind)) return;
+  const shelf = state.furniture[target.fixture];
+  if (!shelf) return;
+  if (!isProduct(shelf.kind))
+    return {
+      title: shelf.kind === "checkout" ? "Kasse" : "Beratungsplatz",
+      status: "",
+      detail: "",
+    };
   const item = CATALOG[shelf.kind];
   return {
     title: `${item.name} · ${QUALITY[item.grade].label}`,
@@ -64,19 +70,28 @@ export function radialMarkup(state: State, target: RadialTarget): string {
             ),
           )
           .join("")
-      : state.workers
-          .map((worker, index) =>
-            action(
-              ["west", "east", "north", "south"][index % 4],
-              worker.kind === "ceo" ? "CEO" : worker.name,
-              worker.kind === "ceo" ? "shelf" : "stock",
-              `data-radial-refill="${safeAttribute(worker.id)}" aria-label="${safeAttribute(worker.name)} zum Nachfüllen einteilen"`,
-            ),
-          )
-          .join("");
+      : isProduct(state.furniture[target.fixture].kind)
+        ? state.workers
+            .map((worker, index) =>
+              action(
+                ["west", "east", "north", "south"][index % 4],
+                worker.kind === "ceo" ? "CEO" : worker.name,
+                worker.kind === "ceo" ? "shelf" : "stock",
+                `data-radial-refill="${safeAttribute(worker.id)}" aria-label="${safeAttribute(worker.name)} zum Nachfüllen einteilen"`,
+              ),
+            )
+            .join("")
+        : "";
   return `<div class="radial-hub">
     <strong id="radial-title"></strong><span id="radial-status"></span><small id="radial-detail"></small>
-    <button type="button" class="radial-close" data-radial-close aria-label="Rundmenü schließen">${icon("close", 16)}</button>
+    <div class="radial-tools">${
+      "fixture" in target
+        ? `
+      <button type="button" class="radial-close" data-radial-edit="move" aria-label="Verschieben" title="Verschieben">${icon("move", 15)}</button>
+      <button type="button" class="radial-close" data-radial-edit="rotate" aria-label="Drehen" title="Drehen">${icon("rotate", 15)}</button>`
+        : ""
+    }
+      <button type="button" class="radial-close" data-radial-close aria-label="Rundmenü schließen">${icon("close", 16)}</button></div>
   </div>${actions}`;
 }
 

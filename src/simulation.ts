@@ -1,4 +1,5 @@
 import { generateCustomer, nextCustomerStep } from "./customers.ts";
+import { record } from "./ledger.ts";
 import { same } from "./layout.ts";
 import { DAY } from "./model.ts";
 import type { State, Worker } from "./model.ts";
@@ -30,7 +31,11 @@ export function advance(
     }
     const hours = scheduleFor(state, Math.floor(state.tick / DAY));
     const local = state.tick % DAY;
-    if (local === 0) pruneAvailability(state);
+    if (local === 0) {
+      record(state, "wages", state.pendingWages);
+      state.pendingWages = 0;
+      pruneAvailability(state);
+    }
     // Who stands where is built once per minute and kept up to date by every move.
     const occupancy = Occupancy.of(state);
     const open = local >= hours.open && local < hours.close;

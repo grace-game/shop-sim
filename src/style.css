@@ -620,7 +620,8 @@ dialog {
     0 0 0 4px #121a29bd;
   overflow: hidden;
 }
-dialog[data-panel="stock"] {
+dialog[data-panel="stock"],
+dialog[data-panel="inventory"] {
   width: min(1110px, calc(100vw - 42px));
 }
 dialog[data-panel="build"],
@@ -1353,12 +1354,12 @@ th small,
 }
 
 .scene-svg [data-worker-target],
-.scene-svg [data-shelf-target] {
+.scene-svg [data-fixture-target] {
   cursor: pointer;
 }
 
 .scene-svg [data-worker-target]:hover,
-.scene-svg [data-shelf-target]:hover {
+.scene-svg [data-fixture-target]:hover {
   filter: drop-shadow(0 0 3px #f4d18c);
 }
 
@@ -1416,6 +1417,11 @@ th small,
 }
 .radial-hub small:empty {
   display: none;
+}
+
+.radial-tools {
+  display: flex;
+  gap: 4px;
 }
 
 .radial-close {

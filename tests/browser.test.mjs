@@ -116,8 +116,17 @@ for (const name of selected) {
       await shelf.focus();
       await page.keyboard.press("Enter");
       await radial.getByText("24 / 30 im Regal").waitFor();
-      await page.keyboard.press("Escape");
-      await radial.waitFor({ state: "hidden" });
+      const originalArt = await shelf.innerHTML();
+      await radial.getByRole("button", { name: "Drehen", exact: true }).click();
+      await page.getByText("Einrichtung gedreht.").waitFor();
+      assert.notEqual(await shelf.innerHTML(), originalArt);
+      await page.keyboard.press("Enter");
+      await radial.getByRole("button", { name: "Verschieben" }).click();
+      await page.getByRole("button", { name: "Zielfeld 4, 4" }).click();
+      await page.getByText("Einrichtung verschoben.").waitFor();
+      assert.equal(await shelf.getAttribute("data-depth"), "7.15");
+      assert.equal(await shelf.getAttribute("data-units"), "24");
+      assert.equal(await page.locator("#clock strong").textContent(), "09:00");
       const baseScene = await page.locator(".scene-svg").elementHandle();
       const stockCommand = page.getByRole("button", {
         name: "Einkauf",
@@ -125,6 +134,27 @@ for (const name of selected) {
       });
       await stockCommand.click();
       await page.getByRole("dialog", { name: "Einkauf" }).waitFor();
+      assert.equal(
+        await page.getByRole("heading", { name: "Sortiment" }).count(),
+        0,
+      );
+      await page.getByLabel("Kartons Sneaker Premium").waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Lager", exact: true }).click();
+      await page
+        .getByRole("dialog", { name: "Lager und Verkaufspreise" })
+        .waitFor();
+      await page.getByLabel("Verkaufspreis Chips Standard in Euro").waitFor();
+      assert.equal(
+        await page.getByLabel("Verkaufspreis Sneaker Premium in Euro").count(),
+        0,
+      );
+      assert.equal(
+        await page.getByRole("button", { name: "Bestellung auslösen" }).count(),
+        0,
+      );
+      await page.keyboard.press("Escape");
+      await stockCommand.click();
       assert.equal(await baseScene.evaluate((node) => node.isConnected), true);
       await page.locator("#cartons-chips").fill("1");
       assert.match(await page.locator("#cart-total").textContent(), /14,00/);
@@ -182,9 +212,11 @@ for (const name of selected) {
       await page.reload();
       await page.getByRole("heading", { name: "Dein Stadtladen" }).waitFor();
       assert.equal(await page.locator("#clock strong").textContent(), "10:00");
+      assert.equal(await shelf.getAttribute("data-depth"), "7.15");
+      assert.equal(await shelf.getAttribute("data-units"), "24");
       assert.match(
         await page.getByText("Kontostand").locator("..").textContent(),
-        /1\.960,75/,
+        /1\.961,00/,
       );
       await page.getByRole("button", { name: "Einkauf", exact: true }).click();
       await page
@@ -290,7 +322,7 @@ for (const name of selected) {
       const second = await context.newPage();
       await second.goto(url);
       await second.getByRole("heading", { name: "Dein Stadtladen" }).waitFor();
-      await page.getByRole("button", { name: "Einkauf", exact: true }).click();
+      await page.getByRole("button", { name: "Lager", exact: true }).click();
       await page
         .getByLabel("Verkaufspreis Chips Standard in Euro")
         .fill("2,00");
@@ -342,15 +374,17 @@ for (const name of selected) {
         })
         .waitFor();
       await second.reload();
-      await second
-        .getByRole("button", { name: "Einkauf", exact: true })
-        .click();
+      await second.getByRole("button", { name: "Lager", exact: true }).click();
       assert.equal(
         await second
           .getByLabel("Verkaufspreis Chips Standard in Euro")
           .inputValue(),
         "2,00",
       );
+      await second.keyboard.press("Escape");
+      await second
+        .getByRole("button", { name: "Einkauf", exact: true })
+        .click();
       assert.equal(
         await second
           .locator(".delivery")

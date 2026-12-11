@@ -129,7 +129,7 @@ export const GROUP_LABELS: Record<CustomerGroup, string> = {
   tourists: "Touristen",
 };
 
-export const FORMAT_VERSION = 5;
+export const FORMAT_VERSION = 6;
 
 export const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const positive = count.min(1);
@@ -167,7 +167,13 @@ export function isProduct(value: Fixture): value is Product {
   return value !== "checkout" && value !== "advice";
 }
 // Shelf units live only on their fixture. Counters and advice places always hold 0.
-const furniture = point.extend({ kind: z.enum(fixtures), units: count });
+export const directions = ["east", "south", "west", "north"] as const;
+export type Direction = (typeof directions)[number];
+const furniture = point.extend({
+  kind: z.enum(fixtures),
+  units: count,
+  facing: z.enum(directions).optional(),
+});
 export type Furniture = z.infer<typeof furniture>;
 // Unpacked backroom goods. Shelf, carried and boxed units are stored at their own location.
 const stock = z.object({ backroom: count, value: count, price: positive });
@@ -313,37 +319,39 @@ function inside(area: Layout, p: Point): boolean {
   return p.x < area.width && p.y < area.height;
 }
 
-export const stateSchema = z
-  .object({
-    version: z.literal(FORMAT_VERSION),
-    tick: count,
-    seed: count.min(1).max(0xffffffff),
-    nextId: positive,
-    paused: z.boolean(),
-    funds: count.or(z.number().int().negative().min(Number.MIN_SAFE_INTEGER)),
-    layout,
-    inventory: z.object(productRecord(() => stock)),
-    furniture: z.array(furniture),
-    weeks: z.record(numericKey, z.record(numericKey, schedule)),
-    exceptions: z.record(numericKey, schedule),
-    events: z.array(demandEvent),
-    deliveries: z.array(delivery),
-    customers: z.array(customer),
-    workers: z.array(worker).min(1),
-    ledger: z.array(entries),
-    loss: z.array(
-      z.object({
-        tick: count,
-        product,
-        reason: z.enum(reasons),
-        segment: segment.optional(),
-      }),
-    ),
-    availability: z.object(productRecord(() => availability)),
-    cart: z.object(productRecord(() => count.max(999))),
-    reputation,
-    researchUntil: count.nullable(),
-  })
+const snapshotFields = z.object({
+  tick: count,
+  seed: count.min(1).max(0xffffffff),
+  nextId: positive,
+  paused: z.boolean(),
+  funds: count.or(z.number().int().negative().min(Number.MIN_SAFE_INTEGER)),
+  pendingWages: count,
+  layout,
+  inventory: z.object(productRecord(() => stock)),
+  furniture: z.array(furniture),
+  weeks: z.record(numericKey, z.record(numericKey, schedule)),
+  exceptions: z.record(numericKey, schedule),
+  events: z.array(demandEvent),
+  deliveries: z.array(delivery),
+  customers: z.array(customer),
+  workers: z.array(worker).min(1),
+  ledger: z.array(entries),
+  loss: z.array(
+    z.object({
+      tick: count,
+      product,
+      reason: z.enum(reasons),
+      segment: segment.optional(),
+    }),
+  ),
+  availability: z.object(productRecord(() => availability)),
+  cart: z.object(productRecord(() => count.max(999))),
+  reputation,
+  researchUntil: count.nullable(),
+});
+
+export const stateSchema = snapshotFields
+  .extend({ version: z.literal(FORMAT_VERSION) })
   .superRefine((state, context) => {
     const points = [
       state.layout.entrance,
@@ -373,6 +381,10 @@ export const stateSchema = z
         message: "Exactly one CEO is required",
       });
   });
+export const versionFiveSchema = snapshotFields
+  .omit({ pendingWages: true })
+  .extend({ version: z.literal(5) });
+
 export type State = z.infer<typeof stateSchema>;
 export type Customer = z.infer<typeof customer>;
 export type Delivery = z.infer<typeof delivery>;
@@ -419,6 +431,7 @@ export function createState(seed = 81233): State {
     nextId: 1,
     paused: true,
     funds: 200000,
+    pendingWages: 0,
     layout: structuredClone(DEFAULT_LAYOUT),
     inventory: {
       ...productRecord(emptyStock),

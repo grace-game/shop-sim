@@ -12,7 +12,11 @@ import {
   workerById,
 } from "./model.ts";
 import type { Fixture, Role, State } from "./model.ts";
-import { placeFurniture } from "./construction.ts";
+import {
+  moveFurniture,
+  placeFurniture,
+  rotateFurniture,
+} from "./construction.ts";
 import { setPrice } from "./inventory.ts";
 import { fillFromSales, order, orderTotal, setCart } from "./ordering.ts";
 import { beginResearch, fillFromForecast } from "./research.ts";
@@ -35,6 +39,8 @@ import {
   dayName,
   financeView,
   money,
+  inventoryView,
+  movingHint,
   nav,
   overview,
   planningView,
@@ -54,6 +60,7 @@ let radialTarget: RadialTarget | null = null;
 let radialLauncher: SVGElement | null = null;
 let modalLauncher: HTMLElement | null = null;
 let build: Fixture | null = null;
+let moving: number | null = null;
 let speed = 1;
 let selectedDay = 0;
 let range: FinancialRange = "week";
@@ -100,7 +107,7 @@ function renderControls(): void {
 function mountScene(): void {
   closeRadial(false);
   const container = document.querySelector<HTMLElement>(".scene")!;
-  container.innerHTML = drawScene(state, build);
+  container.innerHTML = drawScene(state, build, moving);
   sceneAnimation = new SceneAnimation(
     container.querySelector("svg")!,
     state.layout.entrance,
@@ -108,11 +115,16 @@ function mountScene(): void {
   sceneAnimation.updateStock(state);
   sceneAnimation.draw(previousActors, currentActors, progress, state.tick);
   const hint = document.querySelector<HTMLElement>("#building-hint")!;
-  hint.hidden = !build;
-  hint.innerHTML = build ? buildingHint(build) : "";
+  hint.hidden = !build && moving === null;
+  hint.innerHTML =
+    moving !== null
+      ? movingHint(state.furniture[moving].kind)
+      : build
+        ? buildingHint(build)
+        : "";
   document
     .querySelector("#navigation [data-view='build']")!
-    .classList.toggle("active", !!build);
+    .classList.toggle("active", !!build || moving !== null);
 }
 
 function refreshSidebar(): void {
@@ -130,6 +142,7 @@ function modalMarkup(): string {
         build: () => buildView(),
         brand: () => brandView(state),
         stock: () => stockView(state),
+        inventory: () => inventoryView(state),
         planning: () => planningView(state, selectedDay),
         calendar: () => calendarView(state),
         finance: () => financeView(state, range),
@@ -298,7 +311,9 @@ function openRadial(
   panel.hidden = false;
   updateRadial();
   panel
-    .querySelector<HTMLElement>("button.radial-action")
+    .querySelector<HTMLElement>(
+      "button[data-radial-edit], button.radial-action",
+    )
     ?.focus({ preventScroll: true });
 }
 
@@ -315,17 +330,41 @@ function radialClick(
       return true;
     }
     if (conflicted || restarting) return true;
-    const { radialRole, radialRefill } = button.dataset;
+    const { radialRole, radialRefill, radialEdit } = button.dataset;
     if ("worker" in radialTarget && radialRole) {
       setRole(state, radialTarget.worker, radialRole as Role);
       closeRadial(true);
       showError(undefined, "Aufgabe geändert.");
+    } else if ("fixture" in radialTarget && radialEdit) {
+      const index = radialTarget.fixture;
+      const paused = state.paused;
+      state.paused = true;
+      if (radialEdit === "move") {
+        moving = index;
+        renderControls();
+        mountScene();
+        document
+          .querySelector<SVGElement>("[data-tile]")
+          ?.focus({ preventScroll: true });
+        if (!paused) {
+          dirty = true;
+          void save();
+        }
+      } else {
+        const problem = rotateFurniture(state, index);
+        if (problem) state.paused = paused;
+        else {
+          mountScene();
+          focusFixture(index);
+        }
+        showError(problem, "Einrichtung gedreht.");
+      }
     } else if (
-      "shelf" in radialTarget &&
+      "fixture" in radialTarget &&
       radialRefill &&
       workerById(state, radialRefill)
     ) {
-      const shelf = state.furniture[radialTarget.shelf];
+      const shelf = state.furniture[radialTarget.fixture];
       if (!shelf) return true;
       const problem = requestRefill(state, radialRefill, shelf);
       if (!problem) closeRadial(true);
@@ -337,11 +376,12 @@ function radialClick(
     return true;
   }
   const launcher = element.closest<SVGElement>(
-    "[data-worker-target], [data-shelf-target]",
+    "[data-worker-target], [data-fixture-target]",
   );
   if (
     launcher &&
     !build &&
+    moving === null &&
     !view &&
     !conflicted &&
     !restarting &&
@@ -355,7 +395,7 @@ function radialClick(
     const target: RadialTarget =
       worker && workerById(state, worker)
         ? { worker }
-        : { shelf: Number(launcher.dataset.shelfTarget) };
+        : { fixture: Number(launcher.dataset.fixtureTarget) };
     event.preventDefault();
     openRadial(target, launcher, event);
     return true;
@@ -412,6 +452,7 @@ function click(event: MouseEvent | KeyboardEvent): void {
     renderModal();
     document.querySelector<HTMLElement>(`[data-range="${range}"]`)?.focus();
   } else if (fixture && fixtures.includes(fixture as Fixture)) {
+    moving = null;
     build = fixture as Fixture;
     closeModal();
     state.paused = true;
@@ -422,6 +463,17 @@ function click(event: MouseEvent | KeyboardEvent): void {
       .querySelector<SVGGElement>("[data-tile]")
       ?.focus({ preventScroll: true });
     void save();
+  } else if (tile && moving !== null) {
+    event.preventDefault();
+    const [x, y] = tile.split(",").map(Number);
+    const index = moving;
+    const problem = moveFurniture(state, index, { x, y });
+    if (!problem) {
+      moving = null;
+      mountScene();
+      focusFixture(index);
+    }
+    showError(problem, "Einrichtung verschoben.");
   } else if (tile && build) {
     event.preventDefault();
     const [x, y] = tile.split(",").map(Number);
@@ -436,6 +488,12 @@ function click(event: MouseEvent | KeyboardEvent): void {
   } else if (action) {
     handleAction(action);
   }
+}
+
+function focusFixture(index: number): void {
+  document
+    .querySelector<SVGElement>(`[data-fixture-target="${index}"]`)
+    ?.focus({ preventScroll: true });
 }
 
 function handleAction(action: string): void {
@@ -462,14 +520,17 @@ function handleAction(action: string): void {
   const needsScene =
     action === "hour" ||
     action === "build-menu" ||
-    (action === "toggle" && !!build);
+    (action === "toggle" && (!!build || moving !== null));
+  const cancelledMove = action === "build-menu" ? moving : null;
   switch (action) {
     case "toggle":
       build = null;
+      moving = null;
       state.paused = !state.paused;
       break;
     case "hour": {
       build = null;
+      moving = null;
       const paused = state.paused;
       state.paused = false;
       advance(state, 60);
@@ -480,6 +541,7 @@ function handleAction(action: string): void {
     }
     case "build-menu":
       build = null;
+      moving = null;
       break;
     case "last-sales":
       fillFromSales(state);
@@ -499,7 +561,8 @@ function handleAction(action: string): void {
     action === "build-menu"
       ? "#navigation [data-view='build']"
       : `[data-action="${action}"]`;
-  document.querySelector<HTMLElement>(focus)?.focus();
+  if (cancelledMove !== null) focusFixture(cancelledMove);
+  else document.querySelector<HTMLElement>(focus)?.focus();
   void save();
 }
 
@@ -654,6 +717,7 @@ async function restart(): Promise<void> {
     state = fresh;
     closeModal();
     build = null;
+    moving = null;
     progress = 0;
     previousActors = currentActors = actorsAt(state);
     allowSave = true;
@@ -749,7 +813,12 @@ async function start(): Promise<void> {
       closeRadial(true);
       return;
     }
-    if (event.key === "Escape" && !view && build && !event.defaultPrevented)
+    if (
+      event.key === "Escape" &&
+      !view &&
+      (build || moving !== null) &&
+      !event.defaultPrevented
+    )
       handleAction("build-menu");
   });
   render();

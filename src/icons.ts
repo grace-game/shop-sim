@@ -8,6 +8,8 @@ const paths = {
   research:
     '<path d="M9 3h6m-5 0v7l-6 8a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3l-6-8V3M7 15h10"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  move: '<path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3m14-6 3 3-3 3"/>',
+  rotate: '<path d="M20 5v5h-5m5 0a8 8 0 1 0 0 5"/>',
   hammer: '<path d="m14 4 2-2 6 6-2 2-2-2-5 5 1 2-7 7-3-3 7-7 2 1 5-5z"/>',
   truck:
     '<path d="M2 6h13v11H2zm13 4h4l3 4v3h-7"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>',

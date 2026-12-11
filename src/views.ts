@@ -40,6 +40,7 @@ import {
   shelfCapacity,
   shelfUnits,
   unitCost,
+  valuedUnits,
 } from "./inventory.ts";
 import { entriesBetween, totalsFor } from "./ledger.ts";
 import { orderTotal, recentSold, soldOutMinutes } from "./ordering.ts";
@@ -49,7 +50,8 @@ import { statusLabel } from "./staff.ts";
 
 export const nav = {
   build: { label: "Bauen", icon: "hammer" },
-  stock: { label: "Einkauf", icon: "stock" },
+  stock: { label: "Einkauf", icon: "truck" },
+  inventory: { label: "Lager", icon: "stock" },
   planning: { label: "Dienstplan", icon: "team" },
   calendar: { label: "Kalender", icon: "calendar" },
   finance: { label: "Finanzen", icon: "chart" },
@@ -141,6 +143,7 @@ export function commandDock(): string {
   const commands = [
     "build",
     "stock",
+    "inventory",
     "planning",
     "calendar",
     "finance",
@@ -291,6 +294,11 @@ export function buildingHint(build: Fixture): string {
     <button class="icon-btn" data-action="build-menu" aria-label="Bauen beenden" title="Bauen beenden">${icon("close", 19)}</button>`;
 }
 
+export function movingHint(item: Fixture): string {
+  return `<span class="build-target">${icon("move", 20)} <span><strong>${fixtureName(item)} verschieben</strong><small>Zielfeld auswählen</small></span></span>
+    <button class="icon-btn" data-action="build-menu" aria-label="Verschieben abbrechen" title="Verschieben abbrechen">${icon("close", 19)}</button>`;
+}
+
 export function teamView(state: State): string {
   return (
     sectionHeader(
@@ -306,31 +314,50 @@ export function settingsView(): string {
     <div class="action-row"><button type="button" class="secondary" data-action="restart">Neues Spiel</button></div></article>`;
 }
 
+export function inventoryView(state: State): string {
+  const stockroom = stockroomUsage(state);
+  const items = PRODUCTS.map((product) => ({
+    product,
+    total: valuedUnits(state, product),
+  })).filter(({ total }) => total > 0);
+  return `${sectionHeader("Lager und Verkaufspreise")}
+    <article class="panel padded"><div class="card-title"><h2>Sortiment</h2></div>
+    <p>Lagerbelegung ${stockroom.stored} / ${STOCKROOM_CAPACITY} Kartons${stockroom.reserved ? ` · ${stockroom.reserved} reserviert` : ""}</p>
+    ${
+      items.length
+        ? `<div class="table-wrap"><table><thead><tr>
+    <th>Artikel</th><th>Regal</th><th>Lager (lose)</th><th>Lager (verpackt)</th><th>Zum Regal unterwegs</th><th>Marktpreis</th><th>Ø Einstand</th><th>Rohertrag / Stück</th><th>Verkaufspreis</th></tr></thead><tbody>
+    ${items
+      .map(({ product: p, total }) => {
+        const stock = state.inventory[p];
+        const cost = unitCost(state, p);
+        const shelf = shelfUnits(state, p);
+        const transit = inRefillTransit(state, p);
+        return `<tr><th scope="row">${productLabel(p)}</th><td>${shelf}</td><td>${stock.backroom}</td><td>${total - shelf - stock.backroom - transit}</td><td>${transit}</td>
+      <td>${money(CATALOG[p].market)}</td><td>${money(cost)}</td><td>${money(stock.price - cost)}</td>
+      <td><form class="inline-form" data-price="${p}"><input type="text" inputmode="decimal" name="price" aria-label="Verkaufspreis ${CATALOG[p].name} ${QUALITY[CATALOG[p].grade].label} in Euro" value="${safe((stock.price / 100).toFixed(2).replace(".", ","))}" required><button class="secondary" type="submit">Setzen</button></form></td></tr>`;
+      })
+      .join("")}</tbody></table></div>`
+        : "<p>Derzeit ist keine Ware im Bestand.</p>"
+    }</article>`;
+}
+
 export function stockView(state: State): string {
   const stockroom = stockroomUsage(state);
-  return `${sectionHeader("Einkauf", "Bestände, Preise und Nachschub für deinen Stadtladen.")}
-    <article class="panel padded"><div class="card-title"><h2>Sortiment</h2></div><div class="table-wrap"><table><thead><tr>
-    <th>Artikel</th><th>Regal</th><th>Lager</th><th>Zum Regal unterwegs</th><th>Marktpreis</th><th>Ø Einstand</th><th>Rohertrag / Stück</th><th>Verkaufspreis</th><th>Fehlzeit (24 Std.)</th></tr></thead><tbody>
-    ${PRODUCTS.map((p) => {
-      const stock = state.inventory[p];
-      const cost = unitCost(state, p);
-      return `<tr><th scope="row">${productLabel(p)}</th><td>${shelfUnits(state, p)}</td><td>${stock.backroom}</td><td>${inRefillTransit(state, p)}</td>
-      <td>${money(CATALOG[p].market)}</td><td>${money(cost)}</td><td>${money(stock.price - cost)}</td>
-      <td><form class="inline-form" data-price="${p}"><input type="text" inputmode="decimal" name="price" aria-label="Verkaufspreis ${CATALOG[p].name} ${QUALITY[CATALOG[p].grade].label} in Euro" value="${safe((stock.price / 100).toFixed(2).replace(".", ","))}" required><button class="secondary" type="submit">Setzen</button></form></td><td>${duration(soldOutMinutes(state, p))}</td></tr>`;
-    }).join("")}</tbody></table></div></article>
+  return `${sectionHeader("Einkauf", "Bestellungen und offene Lieferungen für deinen Stadtladen.")}
     <div class="two-columns"><article class="panel padded"><div class="card-title"><h2>Bestellung</h2>${icon("truck")}</div><p>Bestellung in ganzen Kartons. Lieferung in 24 Spielstunden.</p>
     <div class="action-row"><button class="secondary" data-action="last-sales">Verkäufe der letzten 24 Spielstunden in Kartons übernehmen</button>
     ${researched(state) ? '<button class="secondary" data-action="forecast">Bestellvorschläge übernehmen</button>' : ""}</div>
     <form data-form="order">${PRODUCTS.map((p) => {
       const hint = forecast(state, p);
       return `<div class="cart-row"><label for="cartons-${p}"><strong>${productLabel(p)}</strong><small>${CATALOG[p].transportUnits} Stück je Karton · ${money(CATALOG[p].cost * CATALOG[p].transportUnits)} pro Karton</small>
-      <small>${recentSold(state, p)} Stück zuletzt verkauft</small>
+      <small>${recentSold(state, p)} Stück verkauft · ${duration(soldOutMinutes(state, p))} Ausverkauf in den letzten 24 Std.</small>
       ${hint ? `<small>${hint.sample ? `Vorschlag: ${cartonCount(p, hint.quantity)} Kartons · Bedarf: ${hint.expected} Stück · berücksichtigte Eingänge: ${hint.incoming} Stück${hint.eventMinutes ? " · Ereignisse berücksichtigt" : ""}` : "Zu wenig Verkaufsdaten für einen Vorschlag."}</small>` : ""}</label>
       <span class="cart-quantity"><input id="cartons-${p}" name="${p}" aria-label="Kartons ${CATALOG[p].name} ${QUALITY[CATALOG[p].grade].label}" type="number" inputmode="numeric" min="0" max="999" step="1" value="${state.cart[p]}" required><span>Kartons</span></span></div>`;
     }).join(
       "",
     )}<div class="cart-footer"><strong id="cart-total">${money(orderTotal(state))}</strong><button class="primary" type="submit">Bestellung auslösen</button></div></form></article>
-    <article class="panel padded"><div class="card-title"><h2>Offene Lieferungen</h2></div><p>Lager ${stockroom.stored} / ${STOCKROOM_CAPACITY} Kartons${stockroom.reserved ? ` · ${stockroom.reserved} reserviert` : ""}</p>${
+    <article class="panel padded"><div class="card-title"><h2>Offene Lieferungen</h2></div>${
       state.deliveries.length
         ? state.deliveries
             .map(

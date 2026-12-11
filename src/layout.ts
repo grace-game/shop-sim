@@ -1,4 +1,5 @@
-import type { Layout, Point, State } from "./model.ts";
+import { directions } from "./model.ts";
+import type { Direction, Furniture, Layout, Point, State } from "./model.ts";
 
 // The stockroom fills column 0. A wall separates it from the sales floor except at the doorway.
 export function storageDoor(
@@ -158,8 +159,8 @@ export function distanceField(
 
 export function checkoutPositions(
   layout: Layout,
-  counter: Point,
-  furniture: readonly Point[],
+  counter: Point & { facing?: Direction },
+  furniture: readonly (Point & { facing?: Direction })[],
   door = storageDoor(layout, furniture),
 ): { customer: Point; staff: Point } | undefined {
   const east = { x: counter.x + 1, y: counter.y };
@@ -173,6 +174,16 @@ export function checkoutPositions(
     ![layout.entrance, layout.dock, layout.backroom].some((item) =>
       same(item, point),
     );
+  const facing =
+    counter.facing ?? furniture.find((item) => same(item, counter))?.facing;
+  if (facing) {
+    const sides = [east, south, west, north];
+    const index = directions.indexOf(facing);
+    const customer = sides[index];
+    const staff = sides[(index + 2) % sides.length];
+    if (available(customer) && available(staff)) return { customer, staff };
+    return;
+  }
   if (available(east) && available(west))
     return { customer: east, staff: west };
   if (available(south) && available(north))
@@ -184,22 +195,34 @@ export function checkoutPositions(
 
 export function buildError(
   state: State,
-  point: Point & { kind?: State["furniture"][number]["kind"] },
+  point: Point & Partial<Pick<Furniture, "kind" | "facing">>,
+  replacing?: Furniture,
 ): string | undefined {
   const layout = state.layout;
   if (!inBounds(layout, point))
     return "Dieses Feld liegt außerhalb der Filiale.";
-  const blocked = [...state.furniture, point];
-  const door = storageDoor(layout, state.furniture);
-  if (point.x === 0 || (point.x === 1 && point.y === door))
+  const remaining = state.furniture.filter((item) => item !== replacing);
+  const blocked = [...remaining, point];
+  const door = storageDoor(layout, blocked);
+  if (
+    point.x === 0 ||
+    (point.x === 1 && point.y === storageDoor(layout, state.furniture))
+  )
     return "Das Lager und die Lagertür müssen frei bleiben.";
-  const counters = state.furniture.filter((item) => item.kind === "checkout");
-  const counterPlaces = counters.flatMap((item) => {
-    const positions = checkoutPositions(layout, item, state.furniture, door);
-    return positions ? [positions.customer, positions.staff] : [];
-  });
-  if (counterPlaces.some((tile) => same(tile, point)))
-    return "Der feste Kassenplatz muss frei bleiben.";
+  const counterPlaces: Point[] = [];
+  for (const counter of remaining) {
+    if (counter.kind !== "checkout") continue;
+    const before = checkoutPositions(layout, counter, state.furniture);
+    if (!before) continue;
+    const after = checkoutPositions(layout, counter, blocked, door);
+    if (
+      !after ||
+      !same(before.customer, after.customer) ||
+      !same(before.staff, after.staff)
+    )
+      return "Der feste Kassenplatz muss frei bleiben.";
+    counterPlaces.push(after.customer, after.staff);
+  }
   if (point.kind === "checkout") {
     const positions = checkoutPositions(layout, point, blocked, door);
     if (
@@ -224,7 +247,7 @@ export function buildError(
     ]),
   ];
   if (
-    state.furniture.some((item) => same(item, point)) ||
+    remaining.some((item) => same(item, point)) ||
     occupied.some((item) => same(item, point))
   ) {
     return "Dieses Feld ist belegt oder ein fester Zugang.";
